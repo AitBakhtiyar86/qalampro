@@ -183,3 +183,21 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .dock .go:disabled { background: #CBD5E1; opacity: 1; }
 .strip .th { color: var(--muted); }
 .dock button[hidden] { display: none; }
+.cam .msg.ok { background: #16A34A; font-weight: 700; }
+.pick p.n { color: #fff; font-size: 15px; }
+.pick p.n:empty { display: none; }
+.pick p.n b { color: #7DD3FC; }
+.ed .dock { justify-content: space-between; padding-left: 4px; padding-right: 4px; }
+.ed .dock button { min-width: 0; flex: 1; padding: 6px 2px; font-size: 10.5px; white-space: nowrap; }
+.bar .tb.un { margin-right: 6px; background: rgba(255,255,255,.16); }
+.bar .tb:disabled { opacity: .35; }
+.ed .page.drawing { cursor: crosshair; outline: 3px dashed #F97316; outline-offset: 2px; touch-action: none; }
+.selbox { position: absolute; border: 2px dashed var(--cyan); background: rgba(14,165,233,.12); pointer-events: none; z-index: 4; }
+.selbox.cut { border-color: #EF4444; background: rgba(239,68,68,.15); }
+.selbox.cut.snap { border-style: solid; background: rgba(239,68,68,.3); transition: all .15s; }
+.cov { position: absolute; pointer-events: none; }
+.it.mark { --mc: #FDE047; }
+.it.mark.hl { background: var(--mc); opacity: .5; mix-blend-mode: multiply; }
+.it.mark.ul { background: linear-gradient(to bottom, transparent 91%, var(--mc) 91%); }
+.it.mark.st { background: linear-gradient(to bottom, transparent 51%, var(--mc) 51%, var(--mc) 59%, transparent 59%); }
+.it.mark.sel { opacity: 1; outline: 1.5px solid var(--cyan); }

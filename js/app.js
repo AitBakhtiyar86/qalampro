@@ -2,12 +2,18 @@
 import { detectQuad, defaultQuad, warp, outputSize, applyFilter, orderQuad } from './scan.js';
 import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
-import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib } from './pdfdoc.js';
+import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
+import { planCut, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn } from './edit.js';
 
 const MAX_PAGES = 100;
 const app = document.getElementById('app');
 const FILTERS = [['original', 'Түпнұсқа'], ['color', 'Түсті'], ['gray', 'Сұр'], ['bw', 'Ақ-қара']];
 const TEXT_COLORS = ['#111827', '#1D4ED8', '#C81E1E'];
+const MARK_COLORS = ['#FDE047', '#86EFAC', '#F9A8D4', '#7DD3FC'];
+const MARK_STYLES = [['hl', 'Бояу'], ['ul', 'Асты'], ['st', 'Сызу']];
+const markPref = { color: MARK_COLORS[0], style: 'hl' };
+const DRAW_MODES = ['cut', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
 
 // ---------- кішкентай көмекшілер ----------
@@ -36,6 +42,10 @@ const ICONS = {
   file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/>',
   merge: '<path d="M7 4v6a5 5 0 0 0 5 5h0a5 5 0 0 1 5 5"/><path d="M17 4v6a5 5 0 0 1-5 5"/><path d="M14 18l3 3 3-3"/>',
   print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M8.1 15.9L20 4"/>',
+  mark: '<path d="M9 15l-3 3v3h3l3-3"/><path d="M9 15l7-11 4 3-7 11z"/><path d="M14 21h7"/>',
+  cursor: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9v6M20 9v6"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 
@@ -183,9 +193,10 @@ async function ingest(blob) {
   return page;
 }
 
-const procKey = (p) => p.kind === 'pdf'
+const procKey = (p) => (p.kind === 'pdf'
   ? JSON.stringify(['pdf', p.src, p.index, p.rotation])
-  : JSON.stringify([p.quad.map((q) => q.map((v) => Math.round(v))), p.filter, p.rotation]);
+  : JSON.stringify([p.quad.map((q) => q.map((v) => Math.round(v))), p.filter, p.rotation]))
+  + (p.cuts?.length ? JSON.stringify(p.cuts) : '');
 
 const openPdf = (src) => loadPdf(src, async () => {
   const f = await Store.getFile(src);
@@ -200,6 +211,7 @@ async function processPage(p) {
   if (p.kind === 'pdf') {
     const pdf = await openPdf(p.src);
     const out = await renderPdfPage(pdf, p.index, (p.baseRot + p.rotation) % 360, 2000);
+    applyCutsCanvas(out, p.cuts);
     p.proc = await toBlob(out, 0.9);
     p.procW = out.width; p.procH = out.height;
     p.thumb = drawScaled(out, 260).toDataURL('image/jpeg', 0.7);
@@ -224,6 +236,7 @@ async function processPage(p) {
     c.rotate((rot * Math.PI) / 180);
     c.drawImage(wc, -w / 2, -h / 2);
   }
+  applyCutsCanvas(out, p.cuts);
   p.proc = await toBlob(out, 0.88);
   p.procW = out.width; p.procH = out.height;
   p.thumb = drawScaled(out, 260).toDataURL('image/jpeg', 0.7);
@@ -384,18 +397,36 @@ function Capture(scr, session) {
   const counter = s.querySelector('.last i'), last = s.querySelector('.last');
   let stream = null, timer = 0, track = null, torchOn = false;
 
+  const title = s.querySelector('.top .t'), doneLbl = s.querySelector('.done span');
+  let note = null, noteTimer = 0;
+  // бірнеше бет қатарынан: әр түсірілген бет бір құжатқа (бір PDF файлға) жиналады
   const refresh = () => {
-    counter.textContent = session.pages.length;
-    const lp = session.pages[session.pages.length - 1];
+    const n = session.pages.length;
+    counter.textContent = n;
+    title.textContent = n ? `Сканерлеу · ${n} бет` : 'Сканерлеу';
+    doneLbl.textContent = n ? 'Дайын — сақтау' : 'Дайын';
+    const lp = session.pages[n - 1];
     if (lp?.thumb) last.style.backgroundImage = `url(${lp.thumb})`;
+    const main = s.querySelector('.pick label.main span');
+    if (main) main.textContent = n ? `${n + 1}-бетті түсіру` : 'Камерамен түсіру';
+    const pn = s.querySelector('.pick .n');
+    if (pn) pn.innerHTML = n ? `<b>${n} бет түсірілді.</b> Келесі бетті түсіре беріңіз — барлығы бір PDF файл болып сақталады. Біткен соң «Дайын» басыңыз.` : '';
   };
   refresh();
+  const said = (n) => {
+    if (!note) return;
+    note.textContent = `✓ ${n}-бет қосылды — келесі бетті қойып, түсіріңіз`;
+    note.classList.add('ok');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => note.classList.remove('ok'), 1800);
+  };
 
   const add = async (blob) => {
     if (session.pages.length >= MAX_PAGES) { toast(`Бір құжатқа ${MAX_PAGES} беттен артық болмайды`); return; }
     const p = await enqueue(() => ingest(blob));
     session.pages.push(p);
-    counter.textContent = session.pages.length;
+    refresh();
+    said(session.pages.length);
     enqueue(() => processPage(p).then(refresh));
   };
 
@@ -426,7 +457,7 @@ function Capture(scr, session) {
     const pk = el(`<div class="pick">
       <label class="main">${icon('camera')}<span>Камерамен түсіру</span><input type="file" accept="image/*" capture="environment"></label>
       <label>${icon('image')}<span>Галереядан таңдау</span><input type="file" accept="image/*" multiple></label>
-      <p>${esc(why)}<br>Әр суреттен кейін тағы түсіре бересіз, біткен соң «Дайын» басыңыз.</p></div>`);
+      <p class="n"></p><p>${esc(why)}<br>Әр суреттен кейін тағы түсіре бересіз, біткен соң «Дайын» басыңыз.</p></div>`);
     pk.querySelectorAll('input').forEach((inp) => {
       inp.onchange = async (e) => {
         const files = [...e.target.files];
@@ -437,6 +468,7 @@ function Capture(scr, session) {
       };
     });
     view.append(pk);
+    refresh();
   };
 
   if (!live) { fallback('Камераны тікелей көрсету үшін бағдарламаны қауіпсіз (https) мекенжайдан ашу керек — әзірге телефонның өз камерасы ашылады.'); return; }
@@ -450,6 +482,7 @@ function Capture(scr, session) {
   const msg = el('<div class="msg">Қағазды кадрға толық сыйғызыңыз</div>');
   view.prepend(video, ov);
   view.append(flash, msg);
+  note = msg;
 
   navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
     .then((st) => {
@@ -487,14 +520,16 @@ function Capture(scr, session) {
       // object-fit: cover сәйкестігі
       const cover = Math.max(r.width / small.width, r.height / small.height);
       const ox = (r.width - small.width * cover) / 2, oy = (r.height - small.height * cover) / 2;
+      if (msg.classList.contains('ok')) { /* «бет қосылды» жазуы әлі көрінеді */ }
+      else if (det.ok) msg.textContent = session.pages.length ? `Қағаз табылды — ${session.pages.length + 1}-бетті түсіріңіз` : 'Қағаз табылды — түсіріңіз';
+      else msg.textContent = session.pages.length ? `${session.pages.length + 1}-бетті кадрға сыйғызыңыз` : 'Қағазды кадрға толық сыйғызыңыз';
       if (det.ok) {
         c.beginPath();
         det.quad.forEach(([x, y], i) => { const px = (ox + x * cover) * devicePixelRatio, py = (oy + y * cover) * devicePixelRatio; i ? c.lineTo(px, py) : c.moveTo(px, py); });
         c.closePath();
         c.fillStyle = 'rgba(14,165,233,.18)'; c.fill();
         c.lineWidth = 3 * devicePixelRatio; c.strokeStyle = '#0EA5E9'; c.stroke();
-        msg.textContent = 'Қағаз табылды — түсіріңіз';
-      } else msg.textContent = 'Қағазды кадрға толық сыйғызыңыз';
+      }
       loop();
     }, 280);
   };
@@ -715,15 +750,16 @@ async function Editor(scr, docId) {
   const signCache = new Map();
 
   const s = el(`<div class="screen ed">
-    <div class="bar"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><h1 class="nm"></h1><button class="tb sv">${icon('save')}</button></div>
+    <div class="bar"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><h1 class="nm"></h1><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button><button class="tb sv" aria-label="Сақтау">${icon('save')}</button></div>
     <div class="stage"></div>
     <div class="extra"></div>
     <div class="strip"></div>
     <div class="dock">
+      <button data-t="edit">${icon('cursor')}<span>Түзету</span></button>
       <button data-t="text">${icon('text')}<span>Мәтін</span></button>
-      <button data-t="date">${icon('calendar')}<span>Күні</span></button>
+      <button data-t="cut">${icon('cut')}<span>Жолды жою</span></button>
+      <button data-t="mark">${icon('mark')}<span>Белгілеу</span></button>
       <button data-t="sign">${icon('sign')}<span>Қол қою</span></button>
-      <button data-t="crop">${icon('crop')}<span>Бет</span></button>
       <button data-t="more">${icon('more')}<span>Тағы</span></button>
     </div>
   </div>`);
@@ -738,6 +774,66 @@ async function Editor(scr, docId) {
   let pageEl = null, pageUrl = null, saveTimer = 0;
   const page = () => pages[cur];
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => Store.putPage(page()), 400); };
+
+  // ---- болдырмау: әр өзгерістің алдында беттің күйі сақталады ----
+  const hist = [];
+  const unBtn = s.querySelector('.un');
+  const checkpoint = () => {
+    const p = page();
+    if (!p) return;
+    hist.push({ id: p.id, items: JSON.stringify(p.items), cuts: JSON.stringify(p.cuts || []) });
+    if (hist.length > 80) hist.shift();
+    unBtn.disabled = false;
+  };
+  unBtn.onclick = async () => {
+    if (selected) deselect();
+    const h = hist.pop();
+    unBtn.disabled = !hist.length;
+    if (!h) return;
+    const i = pages.findIndex((x) => x.id === h.id);
+    if (i < 0) return;
+    const p = pages[i];
+    p.items = JSON.parse(h.items);
+    p.cuts = JSON.parse(h.cuts);
+    cur = i; scr.cur = i;
+    await drawPage();
+    await Store.putPage(p);
+    drawStrip();
+  };
+
+  // ---- беттің суреті (пиксельдер) және мәтіні — түзету, жою, белгілеу үшін ----
+  let rast = null, textCache = null;
+  async function raster(p) {
+    if (rast?.key === p.id + p.procKey) return rast.img;
+    const bmp = await bitmap(p.proc);
+    const c = canvas(bmp.width, bmp.height);
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0);
+    bmp.close?.();
+    rast = { key: p.id + p.procKey, img: g.getImageData(0, 0, c.width, c.height) };
+    return rast.img;
+  }
+  async function textRuns(p) {
+    if (p.kind !== 'pdf') return [];
+    if (textCache?.key === p.id + p.procKey) return textCache.runs;
+    const pdf = await openPdf(p.src);
+    let runs = await pageText(pdf, p.index, (p.baseRot + p.rotation) % 360, p.procW);
+    // жойылған жолдарды ескереміз
+    const W = p.procW, H = p.procH;
+    for (const cut of p.cuts || []) {
+      runs = runs.flatMap((r) => {
+        const m = mapThroughCut(cut, (r.x + r.w / 2) / W, r.base / H);
+        return m ? [{ ...r, base: m[1] * H }] : [];
+      });
+    }
+    textCache = { key: p.id + p.procKey, runs };
+    return runs;
+  }
+  /** Беттің пункттағы өлшемі (экрандағыдай бұрылған күйде). */
+  const ptSize = (p) => {
+    if (p.kind === 'pdf') { const R = (p.baseRot + p.rotation) % 360; return R % 180 ? [p.h, p.w] : [p.w, p.h]; }
+    return pageSizeFor(p.procW, p.procH);
+  };
 
   const drawStrip = () => {
     strip.replaceChildren();
@@ -776,45 +872,74 @@ async function Editor(scr, docId) {
 
   const setMode = (m) => {
     mode = m;
-    s.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.t === m));
-    pageEl?.classList.toggle('placing', m === 'text' || m === 'date');
+    s.querySelectorAll('.dock button').forEach((b) => b.classList.toggle('on', b.dataset.t === m || (m === 'date' && b.dataset.t === 'text')));
+    pageEl?.classList.toggle('placing', TAP_MODES.includes(m));
+    pageEl?.classList.toggle('drawing', DRAW_MODES.includes(m));
     drawExtra();
   };
 
+  const TIPS = {
+    text: 'Мәтін жазатын жерді басыңыз — сол жерден бірден жазасыз',
+    date: 'Күнді қоятын жерді басыңыз',
+    edit: 'Өзгертетін мәтінді басыңыз — сол жерде түзетесіз (кесте ұяшығы да)',
+    cut: 'Жойылатын жолдарды саусақпен қоршаңыз — астындағысы жоғары көтеріледі',
+    mark: 'Белгілейтін мәтінді саусақпен қоршаңыз',
+  };
   function drawExtra() {
     extra.replaceChildren();
-    if ((mode === 'text' || mode === 'date') && !selected) {
-      extra.append(el(`<div class="tip">${mode === 'date' ? 'Күнді қоятын жерді басыңыз' : 'Мәтін жазатын жерді басыңыз — сол жерден бірден жазасыз'}</div>`));
+    if (mode && TIPS[mode] && !selected) {
+      extra.append(el(`<div class="tip">${TIPS[mode]}</div>`));
+      if (mode === 'mark') extra.append(markBar(markPref, () => drawExtra()));
       return;
     }
     if (!selected) return;
     const it = selected.item;
     const bar = el('<div class="style"></div>');
     if (it.type === 'text') {
-      TEXT_COLORS.forEach((c) => {
+      const cols = TEXT_COLORS.includes(it.color) ? TEXT_COLORS : [it.color, ...TEXT_COLORS];
+      cols.forEach((c) => {
         const b = el(`<button class="c ${it.color === c ? 'on' : ''}" style="background:${c}" aria-label="Түс"></button>`);
-        b.onclick = () => { it.color = c; applyItem(selected.node, it); saveSoon(); drawExtra(); };
+        b.onclick = () => { checkpoint(); it.color = c; applyItem(selected.node, it); saveSoon(); drawExtra(); };
         bar.append(b);
       });
       const bold = el(`<button class="s ${it.bold ? 'on' : ''}">Ж</button>`);
       bold.title = 'Жуан';
-      bold.onclick = () => { it.bold = !it.bold; applyItem(selected.node, it); saveSoon(); drawExtra(); };
+      bold.onclick = () => { checkpoint(); it.bold = !it.bold; applyItem(selected.node, it); saveSoon(); drawExtra(); };
       const minus = el('<button class="s">A−</button>'), plus = el('<button class="s">A+</button>');
-      minus.onclick = () => { it.size = Math.max(0.01, it.size / 1.15); applyItem(selected.node, it); saveSoon(); };
-      plus.onclick = () => { it.size = Math.min(0.2, it.size * 1.15); applyItem(selected.node, it); saveSoon(); };
+      minus.onclick = () => { checkpoint(); it.size = Math.max(0.005, it.size / 1.1); applyItem(selected.node, it); saveSoon(); };
+      plus.onclick = () => { checkpoint(); it.size = Math.min(0.2, it.size * 1.1); applyItem(selected.node, it); saveSoon(); };
       bar.append(bold, minus, plus);
+    } else if (it.type === 'mark') {
+      bar.append(...markBar(it, () => { applyItem(selected.node, it); saveSoon(); drawExtra(); }).childNodes);
     } else {
       const minus = el('<button class="s">Кішірейту</button>'), plus = el('<button class="s">Үлкейту</button>');
-      minus.onclick = () => { it.w = Math.max(0.06, it.w / 1.15); applyItem(selected.node, it); saveSoon(); };
-      plus.onclick = () => { it.w = Math.min(1, it.w * 1.15); applyItem(selected.node, it); saveSoon(); };
+      minus.onclick = () => { checkpoint(); it.w = Math.max(0.06, it.w / 1.15); applyItem(selected.node, it); saveSoon(); };
+      plus.onclick = () => { checkpoint(); it.w = Math.min(1, it.w * 1.15); applyItem(selected.node, it); saveSoon(); };
       bar.append(minus, plus);
     }
-    const del = el(`<button class="s" style="margin-left:auto;color:var(--danger)">${icon('trash')}</button>`);
-    del.onclick = () => removeItem(it);
+    const del = el(`<button class="s" style="margin-left:auto;color:var(--danger)" aria-label="Жою">${icon('trash')}</button>`);
+    if (it.cover) del.title = 'Түзетуді алып тастау (бастапқы мәтін қайтады)';
+    del.onclick = () => { checkpoint(); removeItem(it); };
     const ok = el('<button class="s on">Дайын</button>');
     ok.onclick = () => deselect();
     bar.append(del, ok);
     extra.append(bar);
+  }
+
+  /** Белгілеудің түсі мен түрі (жаңа белгілерге де, таңдалғанына да). */
+  function markBar(t, after) {
+    const bar = el('<div class="style"></div>');
+    MARK_COLORS.forEach((c) => {
+      const b = el(`<button class="c ${t.color === c ? 'on' : ''}" style="background:${c}" aria-label="Түс"></button>`);
+      b.onclick = () => { if (t !== markPref) checkpoint(); t.color = c; markPref.color = c; after(); };
+      bar.append(b);
+    });
+    for (const [k, label] of MARK_STYLES) {
+      const b = el(`<button class="s ${t.style === k ? 'on' : ''}">${label}</button>`);
+      b.onclick = () => { if (t !== markPref) checkpoint(); t.style = k; markPref.style = k; after(); };
+      bar.append(b);
+    }
+    return bar;
   }
 
   // элементтің DOM-дағы түрі (бет енінің үлесімен — кез келген экранда бірдей)
@@ -822,7 +947,13 @@ async function Editor(scr, docId) {
     const W = pageEl.clientWidth, H = pageEl.clientHeight;
     node.style.left = it.x * W + 'px';
     node.style.top = it.y * H + 'px';
-    if (it.type === 'text') {
+    if (node._cov) Object.assign(node._cov.style, { left: it.cover.x * W + 'px', top: it.cover.y * H + 'px', width: it.cover.w * W + 'px', height: it.cover.h * H + 'px', background: it.cover.bg });
+    if (it.type === 'mark') {
+      node.style.width = it.w * W + 'px';
+      node.style.height = it.h * H + 'px';
+      node.style.setProperty('--mc', it.color);
+      node.className = node.className.replace(/\b(hl|ul|st)\b/g, '').trim() + ' ' + it.style;
+    } else if (it.type === 'text') {
       node.style.fontSize = it.size * W + 'px';
       node.style.color = it.color;
       node.style.fontWeight = it.bold ? '700' : '400';
@@ -840,18 +971,19 @@ async function Editor(scr, docId) {
     return u;
   }
 
-  function select(it, node, edit = false) {
+  function select(it, node, edit = false, selectAll = false) {
     if (selected?.node !== node) deselect();
     selected = { item: it, node };
     node.classList.add('sel');
     if (it.type === 'text' && !(node.firstChild && node.firstChild.nodeType === 3)) node.prepend(document.createTextNode(''));
-    if (!node.querySelector('.rz')) {
+    if (it.type !== 'mark' && !node.querySelector('.rz')) {
       const rz = el('<div class="rz" contenteditable="false"></div>');
       node.append(rz);
       rz.onpointerdown = (e) => {
         e.stopPropagation();
         rz.setPointerCapture(e.pointerId);
         const r = pageEl.getBoundingClientRect();
+        checkpoint();
         const startX = e.clientX, start = it.type === 'text' ? it.size : it.w;
         const w0 = node.getBoundingClientRect().width;
         rz.onpointermove = (ev) => {
@@ -870,8 +1002,8 @@ async function Editor(scr, docId) {
       node.focus();
       const range = document.createRange();
       const tn = node.firstChild;
-      range.setStart(tn, tn.nodeValue.length);
-      range.collapse(true);
+      if (selectAll) range.selectNodeContents(tn);
+      else { range.setStart(tn, tn.nodeValue.length); range.collapse(true); }
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
     }
     drawExtra();
@@ -886,7 +1018,8 @@ async function Editor(scr, docId) {
     node.querySelector('.rz')?.remove();
     if (item.type === 'text') {
       item.text = textOf(node);
-      if (!item.text.trim()) { removeItem(item); return; }
+      // түзетілген мәтінді толық өшірсе — сол жер бос қалады (фонмен жабылған)
+      if (!item.text.trim() && !item.cover) { removeItem(item); return; }
     }
     saveSoon();
     drawExtra();
@@ -918,6 +1051,12 @@ async function Editor(scr, docId) {
       node = el('<div class="it txt"></div>');
       node.textContent = it.text;
       node.oninput = () => { it.text = textOf(node); saveSoon(); };
+      if (it.cover) {
+        node._cov = el('<div class="cov"></div>');
+        pageEl.insertBefore(node._cov, pageEl.children[1] || null);
+      }
+    } else if (it.type === 'mark') {
+      node = el(`<div class="it mark ${it.style}"></div>`);
     } else {
       node = el('<div class="it sign"><img alt=""></div>');
       node.firstChild.src = await signUrl(it.sign);
@@ -936,6 +1075,7 @@ async function Editor(scr, docId) {
       node.onpointermove = (ev) => {
         const dx = ev.clientX - sx, dy = ev.clientY - sy;
         if (!moved && Math.hypot(dx, dy) < 6) return;
+        if (!moved) checkpoint();
         moved = true;
         it.x = Math.max(-0.05, Math.min(0.98, x0 + dx / r.width));
         it.y = Math.max(-0.02, Math.min(0.98, y0 + dy / r.height));
@@ -944,6 +1084,7 @@ async function Editor(scr, docId) {
       node.onpointerup = () => {
         node.onpointermove = null;
         if (moved) { if (!wasSel) select(it, node); saveSoon(); return; }
+        if (wasSel && it.type === 'text') checkpoint();
         select(it, node, wasSel);
       };
     };
@@ -955,8 +1096,7 @@ async function Editor(scr, docId) {
     selected = null;
     const p = page();
     if (!p) { stage.append(el('<div class="empty">Бет жоқ</div>')); return; }
-    p.items = p.items.filter((it) => it.type !== 'text' || it.text.trim());   // бос мәтіндерді тастаймыз
-    s.querySelector('[data-t=crop]').hidden = p.kind === 'pdf';   // кесу/сүзгі тек сканерленген бетке
+    p.items = p.items.filter((it) => it.type !== 'text' || it.text.trim() || it.cover);   // бос мәтіндерді тастаймыз
     if (!(p.proc && p.procKey === procKey(p))) {
       const b = busy('Бет ашылуда…');
       try { await enqueue(() => processPage(p)); } catch (e) { b.done(); stage.append(el(`<div class="empty">Бет ашылмады: ${esc(e?.message || e)}</div>`)); return; }
@@ -977,11 +1117,15 @@ async function Editor(scr, docId) {
     fit();
     scr.fit = fit;
     for (const it of p.items) await addNode(it);
-    pageEl.classList.toggle('placing', mode === 'text' || mode === 'date');
+    pageEl.classList.toggle('placing', TAP_MODES.includes(mode));
+    pageEl.classList.toggle('drawing', DRAW_MODES.includes(mode));
     pageEl.onpointerdown = async (e) => {
       if (selected && selected.node.contains(e.target)) return;   // түзетіліп жатқан мәтіннің ішін басу
-      if (selected) { deselect(); if (mode !== 'text' && mode !== 'date') return; }
+      if (selected) { deselect(); if (!mode) return; }
+      if (DRAW_MODES.includes(mode)) { dragRect(e); return; }
+      if (mode === 'edit') { editAt(e); return; }
       if (mode !== 'text' && mode !== 'date') return;
+      checkpoint();
       const r = pageEl.getBoundingClientRect();
       const size = 0.04;
       const it = {
@@ -1000,16 +1144,126 @@ async function Editor(scr, docId) {
   scr.onresize = () => scr.fit?.();
   addEventListener('resize', scr.onresize);
 
+  // ---- саусақпен тіктөртбұрыш сызу (жолды жою, белгілеу) ----
+  function dragRect(e) {
+    const r = pageEl.getBoundingClientRect();
+    const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    let ex = sx, ey = sy;
+    const box = el(`<div class="selbox ${mode}"></div>`);
+    pageEl.append(box);
+    pageEl.setPointerCapture(e.pointerId);
+    const upd = () => Object.assign(box.style, { left: Math.min(sx, ex) + 'px', top: Math.min(sy, ey) + 'px', width: Math.abs(ex - sx) + 'px', height: Math.abs(ey - sy) + 'px' });
+    upd();
+    pageEl.onpointermove = (ev) => {
+      ex = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+      ey = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      upd();
+    };
+    pageEl.onpointerup = pageEl.onpointercancel = async () => {
+      pageEl.onpointermove = pageEl.onpointerup = pageEl.onpointercancel = null;
+      const rect = { x0: Math.min(sx, ex) / r.width, y0: Math.min(sy, ey) / r.height, x1: Math.max(sx, ex) / r.width, y1: Math.max(sy, ey) / r.height };
+      if ((rect.x1 - rect.x0) * r.width < 10 || (rect.y1 - rect.y0) * r.height < 4) {
+        box.remove();
+        toast(mode === 'cut' ? 'Жойылатын жолдарды саусақпен сүйреп қоршаңыз' : 'Мәтінді саусақпен сүйреп қоршаңыз');
+        return;
+      }
+      try { if (mode === 'cut') await doCut(rect, box); else await doMark(rect, box); }
+      catch (err) { box.remove(); toast('Болмады: ' + (err?.message || err), 3500); }
+    };
+  }
+
+  // элементтің «тірек» нүктесі — жол жойылғанда бірге жылжиды
+  const anchor = (it) => it.type === 'mark' ? [it.x + it.w / 2, it.y + it.h / 2] : [it.x + 0.005, it.y + 0.005];
+
+  async function doCut(rect, box) {
+    const p = page();
+    if ((p.cuts?.length || 0) >= 15) { box.remove(); toast('Бір бетте жою тым көп — алдымен PDF етіп сақтап, қайта ашыңыз', 3500); return; }
+    const img = await raster(p);
+    const W = img.width, H = img.height;
+    const plan = planCut(img, { x0: rect.x0 * W, y0: rect.y0 * H, x1: rect.x1 * W, y1: rect.y1 * H }, W / ptSize(p)[0]);
+    if (!plan) { box.remove(); return; }
+    Object.assign(box.style, { left: plan.x0 / W * 100 + '%', top: plan.y0 / H * 100 + '%', width: (plan.x1 - plan.x0) / W * 100 + '%', height: (plan.y1 - plan.y0) / H * 100 + '%' });
+    box.classList.add('snap');
+    await sleep(350);
+    checkpoint();
+    const cut = { x0: plan.x0 / W, x1: plan.x1 / W, y0: plan.y0 / H, y1: plan.y1 / H, bb: plan.bb / H };
+    p.items = p.items.filter((it) => {
+      const [ax, ay] = anchor(it);
+      const m = mapThroughCut(cut, ax, ay);
+      if (!m) return false;
+      const dy = m[1] - ay;
+      it.y += dy;
+      if (it.cover) it.cover.y += dy;
+      return true;
+    });
+    p.cuts = [...(p.cuts || []), cut];
+    const b = busy('Жолдар жойылуда…');
+    try { await enqueue(() => processPage(p)); } finally { b.done(); }
+    await Store.putPage(p);
+    await drawPage();
+    drawStrip();
+  }
+
+  async function doMark(rect, box) {
+    const p = page();
+    const img = await raster(p);
+    const W = img.width, H = img.height;
+    let lines = textLinesIn(await textRuns(p), { x0: rect.x0 * W, y0: rect.y0 * H, x1: rect.x1 * W, y1: rect.y1 * H })
+      .map((l) => ({ x: l.x0 / W, y: l.y0 / H, w: (l.x1 - l.x0) / W, h: (l.y1 - l.y0) / H }));
+    if (!lines.length) lines = [{ x: rect.x0, y: rect.y0, w: rect.x1 - rect.x0, h: rect.y1 - rect.y0 }];
+    box.remove();
+    checkpoint();
+    for (const l of lines) {
+      const it = { type: 'mark', ...l, color: markPref.color, style: markPref.style };
+      p.items.push(it);
+      await addNode(it);
+    }
+    saveSoon();
+  }
+
+  // ---- бар мәтінді сол жерде түзету ----
+  async function editAt(e) {
+    const p = page();
+    if (p.kind !== 'pdf') {
+      toast('Сканерленген (суретке түсірілген) бетте мәтінді түзету мүмкін емес — «Мәтін» арқылы үстінен жазыңыз', 4000);
+      return;
+    }
+    const r = pageEl.getBoundingClientRect();
+    const img = await raster(p);
+    const W = img.width, H = img.height;
+    const runs = await textRuns(p);
+    const run = textRunAt(runs, (e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
+    if (!run) { toast('Бұл жерде өзгертетін мәтін табылмады (сурет болуы мүмкін)'); return; }
+    const pad = run.fh * 0.15;
+    const an = analyzeText(img, { x0: run.box.x0 - pad, y0: run.box.y0 - pad, x1: run.box.x1 + pad, y1: run.box.y1 + pad });
+    const m = Math.max(1.5, run.fh * 0.06), cb = an.box;
+    const g = canvas(1, 1).getContext('2d');
+    g.font = `400 ${run.fh}px ${FONT}`;
+    const mm = g.measureText('Ҷg');
+    const asc = mm.fontBoundingBoxAscent ?? run.fh * 0.8, desc = mm.fontBoundingBoxDescent ?? run.fh * 0.2;
+    const top = run.base - ((run.fh * 1.25 - asc - desc) / 2 + asc);
+    checkpoint();
+    const it = {
+      type: 'text', text: run.text, x: run.box.x0 / W, y: top / H, size: run.fh / W, color: an.ink, bold: false,
+      cover: { x: (cb.x0 - m) / W, y: (cb.y0 - m) / H, w: (cb.x1 - cb.x0 + 2 * m) / W, h: (cb.y1 - cb.y0 + 2 * m) / H, bg: an.bg },
+    };
+    p.items.push(it);
+    const node = await addNode(it);
+    select(it, node, true, true);
+    saveSoon();
+  }
+
   s.querySelectorAll('.dock button').forEach((b) => {
     b.onclick = async () => {
       const t = b.dataset.t;
       deselect();
-      if (t === 'text' || t === 'date') { setMode(mode === t ? null : t); return; }
+      if (TAP_MODES.includes(t) || DRAW_MODES.includes(t)) { setMode(mode === t ? null : t); return; }
       setMode(null);
       if (t === 'sign') {
         const id = await pickSign();
         if (!id) return;
         const p = page();
+        checkpoint();
         const it = { type: 'sign', sign: id, x: 0.55, y: 0.78, w: 0.32 };
         p.items.push(it);
         const node = await addNode(it);
@@ -1017,16 +1271,23 @@ async function Editor(scr, docId) {
         saveSoon();
         toast('Қолды керек жерге сүйреп апарыңыз');
       }
-      if (t === 'crop') {
-        const p = page();
-        show((x) => Adjust(x, p, async () => { await enqueue(() => processPage(p)); await Store.putPage(p); }));
-      }
       if (t === 'more') {
+        const pg0 = page();
         await sheet(`${cur + 1}-бет`, [
+          { label: 'Күнді қою', icon: 'calendar', run: () => setMode('date') },
+          ...(pg0.kind === 'pdf' ? [] : [{ label: 'Жиектерін түзету / сүзгі', icon: 'crop', run: () => {
+            const p = page(), q0 = JSON.stringify(p.quad), r0 = p.rotation;
+            show((x) => Adjust(x, p, async () => {
+              if (p.cuts?.length && (JSON.stringify(p.quad) !== q0 || p.rotation !== r0)) p.cuts = [];   // пішіні өзгерсе, жойылған жолдар қайтады
+              await enqueue(() => processPage(p)); await Store.putPage(p);
+            }));
+          } }]),
           { label: 'Бетті бұру (90°)', icon: 'rotate', run: async () => {
             const p = page();
-            if (p.items.length && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін мен қолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
-            p.rotation = (p.rotation + 90) % 360; p.items = []; await enqueue(() => processPage(p)); await Store.putPage(p); drawPage(); drawStrip(); } },
+            if ((p.items.length || p.cuts?.length) && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін, қолдар және жойылған жолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
+            for (let i = hist.length - 1; i >= 0; i--) if (hist[i].id === p.id) hist.splice(i, 1);
+            unBtn.disabled = !hist.length;
+            p.rotation = (p.rotation + 90) % 360; p.items = []; p.cuts = []; await enqueue(() => processPage(p)); await Store.putPage(p); drawPage(); drawStrip(); } },
           { label: 'Бетті алға жылжыту', icon: 'up', run: async () => { if (cur > 0) { [pages[cur - 1], pages[cur]] = [pages[cur], pages[cur - 1]]; cur--; await persistOrder(); } } },
           { label: 'Бетті артқа жылжыту', icon: 'down', run: async () => { if (cur < pages.length - 1) { [pages[cur + 1], pages[cur]] = [pages[cur], pages[cur + 1]]; cur++; await persistOrder(); } } },
           { label: 'Бет қосу (сканерлеу)', icon: 'camera', run: () => show((x) => Capture(x, newSession(doc.id))) },
@@ -1172,7 +1433,16 @@ async function renderFinal(p, signs) {
   const g = c.getContext('2d');
   g.drawImage(bmp, 0, 0);
   bmp.close?.();
+  for (const it of p.items) if (it.cover) { g.fillStyle = it.cover.bg; g.fillRect(it.cover.x * W, it.cover.y * H, it.cover.w * W, it.cover.h * H); }
   for (const it of p.items) {
+    if (it.type !== 'mark') continue;
+    for (const [x, y, w, h, a] of markRects(it)) {
+      g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = a; g.fillStyle = it.color;
+      g.fillRect(x * W, y * H, w * W, Math.max(h * H, 1.5)); g.restore();
+    }
+  }
+  for (const it of p.items) {
+    if (it.type === 'mark') continue;
     if (it.type === 'text') {
       const fs = it.size * W;
       g.font = `${it.bold ? 700 : 400} ${fs}px ${FONT}`;
@@ -1196,6 +1466,14 @@ async function renderFinal(p, signs) {
   return { blob: await toBlob(c, 0.85), w: W, h: H };
 }
 
+/** Белгінің боялатын тіктөртбұрыштары (бет үлесімен) және мөлдірлігі. */
+function markRects(it) {
+  if (it.style === 'ul') { const t = Math.max(it.h * 0.09, 0.0012); return [[it.x, it.y + it.h - t, it.w, t, 1]]; }
+  if (it.style === 'st') { const t = Math.max(it.h * 0.08, 0.0012); return [[it.x, it.y + it.h * 0.55 - t / 2, it.w, t, 1]]; }
+  return [[it.x, it.y, it.w, it.h, 0.5]];
+}
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+
 /** Мәтін элементін мөлдір PNG етіп салу (PDF-ке қою үшін). k — бір пунктке пиксель. */
 async function textPng(it, dispW, k = 4) {
   const fs = it.size * dispW * k;
@@ -1216,7 +1494,8 @@ async function textPng(it, dispW, k = 4) {
 
 /** Құжатты PDF етіп жинайды. PDF беттері түпнұсқа сапасында қалады (мәтіні таңдалады), үстіне қосылғандар қойылады. */
 async function buildPdf(doc, progress) {
-  const { PDFDocument, degrees } = await pdflib();
+  const L = await pdflib();
+  const { PDFDocument, degrees } = L;
   const out = await PDFDocument.create();
   out.setTitle(doc.name);
   out.setProducer('QalamPRO');
@@ -1243,15 +1522,60 @@ async function buildPdf(doc, progress) {
       src = await PDFDocument.load(new Uint8Array(await file.blob.arrayBuffer()), { ignoreEncryption: true });
       srcs.set(p.src, src);
     }
-    const [pg] = await out.copyPages(src, [p.index]);
-    const R = (p.baseRot + p.rotation) % 360;
-    pg.setRotation(degrees(R));
-    out.addPage(pg);
+    const R0 = (p.baseRot + p.rotation) % 360;
+    let pg, R = R0, box;
+    if (p.cuts?.length) {
+      // жолдар жойылған бет: түпнұсқаны (векторлық, мәтіні таңдалатын) бөліктеп қайта саламыз
+      const sp = src.getPage(p.index);
+      const cb = sp.getCropBox();
+      const emb = await out.embedPage(sp, { left: cb.x, bottom: cb.y, right: cb.x + cb.width, top: cb.y + cb.height });
+      const sw = cb.width, sh = cb.height;
+      const W2 = R0 % 180 ? sh : sw, H2 = R0 % 180 ? sw : sh;
+      pg = out.addPage([W2, H2]);
+      const M = { 0: [1, 0, 0, 1, 0, 0], 90: [0, -1, 1, 0, 0, sw], 180: [-1, 0, 0, -1, sw, sh], 270: [0, 1, -1, 0, sh, 0] }[R0];
+      const draw = (k) => {
+        if (k === 0) {
+          pg.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(...M));
+          pg.drawPage(emb, { x: 0, y: 0 });
+          pg.pushOperators(L.popGraphicsState());
+          return;
+        }
+        const c = p.cuts[k - 1];
+        const X0 = c.x0 * W2, X1 = c.x1 * W2, T = H2 - c.y0 * H2, B = H2 - c.y1 * H2, BB = H2 - c.bb * H2, hh = T - B;
+        pg.pushOperators(L.pushGraphicsState(), L.rectangle(-10, -10, W2 + 20, H2 + 20), L.rectangle(X0, BB, X1 - X0, T - BB), L.clipEvenOdd(), L.endPath());
+        draw(k - 1);
+        pg.pushOperators(L.popGraphicsState());
+        if (T - BB - hh > 0.01) {
+          pg.pushOperators(L.pushGraphicsState(), L.rectangle(X0, BB + hh, X1 - X0, T - BB - hh), L.clip(), L.endPath(), L.concatTransformationMatrix(1, 0, 0, 1, 0, hh));
+          draw(k - 1);
+          pg.pushOperators(L.popGraphicsState());
+        }
+      };
+      draw(p.cuts.length);
+      R = 0;
+      box = { x: 0, y: 0, width: W2, height: H2 };
+    } else {
+      [pg] = await out.copyPages(src, [p.index]);
+      pg.setRotation(degrees(R));
+      out.addPage(pg);
+      box = pg.getCropBox();
+    }
     if (!p.items?.length) continue;
-    const box = pg.getCropBox();
     const w = box.width, h = box.height;
     const dW = R % 180 ? h : w, dH = R % 180 ? w : h;
+    const rectPdf = (x, y, rw, rh) => {
+      const [ax, ay] = displayToPdf(R, w, h, x * dW, y * dH), [bx, by] = displayToPdf(R, w, h, (x + rw) * dW, (y + rh) * dH);
+      return { x: box.x + Math.min(ax, bx), y: box.y + Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay) };
+    };
+    for (const it of p.items) if (it.cover) pg.drawRectangle({ ...rectPdf(it.cover.x, it.cover.y, it.cover.w, it.cover.h), color: L.rgb(...hexRgb(it.cover.bg)) });
     for (const it of p.items) {
+      if (it.type !== 'mark') continue;
+      for (const [x, y, rw, rh, a] of markRects(it)) {
+        pg.drawRectangle({ ...rectPdf(x, y, rw, rh), color: L.rgb(...hexRgb(it.color)), opacity: a, blendMode: L.BlendMode.Multiply });
+      }
+    }
+    for (const it of p.items) {
+      if (it.type === 'mark') continue;
       let img, iw, ih;
       if (it.type === 'text') {
         if (!it.text.trim()) continue;

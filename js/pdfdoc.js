@@ -70,3 +70,28 @@ export function displayToPdf(R, w, h, dx, dy) {
     default: return [dx, h - dy];
   }
 }
+
+/**
+ * Беттегі мәтін бөліктері — бет W пиксель енімен (бұрылыспен) көрсетілгендегі орындары.
+ * Тек көлденең жазылған мәтін. {str, x, base, w, fh, asc, desc}
+ */
+export async function pageText(pdf, index, rotation, W) {
+  const lib = await pdfjs();
+  const pg = await pdf.getPage(index + 1);
+  const v1 = pg.getViewport({ scale: 1, rotation });
+  const vp = pg.getViewport({ scale: W / v1.width, rotation });
+  const tc = await pg.getTextContent();
+  const out = [];
+  for (const it of tc.items) {
+    if (!it.str) continue;
+    const t = lib.Util.transform(vp.transform, it.transform);
+    const fh = Math.hypot(t[2], t[3]);
+    if (fh < 1 || t[0] <= 0 || Math.abs(t[1]) > 0.05 * fh) continue;
+    const st = tc.styles[it.fontName] || {};
+    const asc = st.ascent > 0.3 && st.ascent < 1.3 ? st.ascent : 0.8;
+    const desc = st.descent < 0 && st.descent > -0.6 ? -st.descent : 0.2;
+    out.push({ str: it.str, x: t[4], base: t[5], w: it.width * vp.scale, fh, asc, desc });
+  }
+  pg.cleanup();
+  return out;
+}
