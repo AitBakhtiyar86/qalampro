@@ -399,21 +399,40 @@ export function applyFilter(img, kind) {
     const x = Math.max(0, Math.min(1, (v - black) / (white - black)));
     curve[v] = Math.round(255 * Math.pow(x, 1.35));
   }
+  if (kind === 'gray') {
+    for (let i = 0, p = 0; i < ng.length; i++, p += 4) d[p] = d[p + 1] = d[p + 2] = curve[Math.min(255, ng[i] | 0)];
+    sharpen(d, w, h, 0.6);
+    return img;
+  }
+  // ақ теңгерімі: қағаздың түсін әр арна бойынша өлшейміз.
+  // Ақ қағаз (жылы/суық шам жарығында да) — аппақ; анық түсті қағаз (сары, көк…) — өз түсінде, тек ашылады.
+  const chan = [0, 1, 2].map((c) => { const a = new Float32Array(w * h); for (let i = 0, p = c; i < a.length; i++, p += 4) a[i] = d[p]; return paperLight(a, w, h); });
+  const samp = [[], [], []];
+  for (let i = 0; i < light.length; i += 97) if (light[i] > 140) for (let c = 0; c < 3; c++) samp[c].push(chan[c][i]);
+  const med = (a) => { if (!a.length) return 240; a.sort((x, y) => x - y); return a[a.length >> 1]; };
+  const paper = samp.map(med);
+  const pmax = Math.max(...paper), pmin = Math.min(...paper);
+  const colored = pmax > 0 && (pmax - pmin) / pmax >= 0.2;
+  const tint = colored ? paper.map((v) => v / pmax) : [1, 1, 1];
   for (let i = 0, p = 0; i < ng.length; i++, p += 4) {
-    const k = gain[i];
-    if (kind === 'gray') {
-      d[p] = d[p + 1] = d[p + 2] = curve[Math.min(255, ng[i] | 0)];
-      continue;
+    const L = light[i];
+    let r, gg, b;
+    if (L > 140) {
+      r = Math.min(255, d[p] * Math.min(2.2, 242 * tint[0] / Math.max(40, chan[0][i])));
+      gg = Math.min(255, d[p + 1] * Math.min(2.2, 242 * tint[1] / Math.max(40, chan[1][i])));
+      b = Math.min(255, d[p + 2] * Math.min(2.2, 242 * tint[2] / Math.max(40, chan[2][i])));
+    } else {
+      const k = gain[i];
+      r = Math.min(255, d[p] * k); gg = Math.min(255, d[p + 1] * k); b = Math.min(255, d[p + 2] * k);
     }
-    const r = Math.min(255, d[p] * k), gg = Math.min(255, d[p + 1] * k), b = Math.min(255, d[p + 2] * k);
     const y = 0.299 * r + 0.587 * gg + 0.114 * b;
     const ty = curve[y | 0];
     const sc = y > 1 ? ty / y : 0;
     // жарықтықты қисықпен, түсті сәл қанықтырып
     const m = ty;
-    d[p] = Math.max(0, Math.min(255, m + (r * sc - m) * 1.25));
-    d[p + 1] = Math.max(0, Math.min(255, m + (gg * sc - m) * 1.25));
-    d[p + 2] = Math.max(0, Math.min(255, m + (b * sc - m) * 1.25));
+    d[p] = Math.max(0, Math.min(255, m + (r * sc - m) * 1.15));
+    d[p + 1] = Math.max(0, Math.min(255, m + (gg * sc - m) * 1.15));
+    d[p + 2] = Math.max(0, Math.min(255, m + (b * sc - m) * 1.15));
   }
   sharpen(d, w, h, 0.6);
   return img;
