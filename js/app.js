@@ -333,12 +333,12 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 
 function Home(scr) {
   const s = el(`<div class="screen">
-    <div class="bar"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>PDF редактор және сканер</small></div></div></div>
+    <div class="bar mac"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>PDF редактор және сканер</small></div></div></div>
     <div class="body">
       <div class="tools3">
-        <button data-k="open">${icon('file')}<span>PDF ашу</span></button>
-        <button data-k="scan" class="main">${icon('scan')}<span>Сканерлеу</span></button>
-        <button data-k="merge">${icon('merge')}<span>Біріктіру</span></button>
+        <button data-k="open" style="--c:#3B82F6"><i>${icon('file')}</i><span>PDF ашу</span></button>
+        <button data-k="scan" style="--c:#0EA5E9"><i>${icon('scan')}</i><span>Сканерлеу</span></button>
+        <button data-k="merge" style="--c:#10B981"><i>${icon('merge')}</i><span>Біріктіру</span></button>
       </div>
       <h3 class="sec">Менің құжаттарым</h3>
     </div>
@@ -811,17 +811,19 @@ async function Editor(scr, docId) {
   const signCache = new Map();
 
   const s = el(`<div class="screen ed">
-    <div class="bar"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><h1 class="nm"></h1><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button><button class="tb sv" aria-label="Сақтау">${icon('save')}</button></div>
+    <div class="bar mac"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><img class="lg" src="icons/logo-64.png" alt=""><b class="qp">Qalam<span>PRO</span></b><h1 class="nm"></h1><span class="pg"></span><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button><button class="tb sv" aria-label="Сақтау">${icon('save')}</button></div>
     <div class="stage"></div>
     <div class="extra"></div>
     <div class="strip"></div>
     <div class="dock">
-      <button data-t="edit">${icon('cursor')}<span>Түзету</span></button>
-      <button data-t="text">${icon('text')}<span>Мәтін</span></button>
-      <button data-t="cut">${icon('cut')}<span>Жолды жою</span></button>
-      <button data-t="mark">${icon('mark')}<span>Белгілеу</span></button>
-      <button data-t="sign">${icon('sign')}<span>Қол қою</span></button>
-      <button data-t="more">${icon('more')}<span>Тағы</span></button>
+      <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
+      <button data-t="save" class="wide gap" style="--c:#6366F1" title="Сақтау / басып шығару"><i>${icon('save')}</i><span>Сақтау</span></button>
+      <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
+      <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
+      <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
+      <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
+      <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
+      <button data-t="more" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
     </div>
   </div>`);
   app.append(s);
@@ -833,6 +835,7 @@ async function Editor(scr, docId) {
   s.querySelector('.sv').onclick = () => { deselect(); exportDoc(doc.id); };
 
   let pageEl = null, pageUrl = null, saveTimer = 0;
+  let zoom = 1, pinching = false;   // бетті үлкейту
   const page = () => pages[cur];
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => Store.putPage(page()), 400); };
 
@@ -897,6 +900,7 @@ async function Editor(scr, docId) {
   };
 
   const drawStrip = () => {
+    s.querySelector('.pg').textContent = `Бет ${cur + 1} / ${pages.length}`;
     strip.replaceChildren();
     pages.forEach((p, i) => {
       const t = el(`<button class="th ${i === cur ? 'on' : ''}" ${p.thumb ? `style="background-image:url(${p.thumb})"` : ''}><span>${i + 1}</span></button>`);
@@ -1188,7 +1192,7 @@ async function Editor(scr, docId) {
     stage.append(pageEl);
     const fit = () => {
       const r = stage.getBoundingClientRect();
-      const k = Math.min((r.width - 24) / p.procW, (r.height - 28) / p.procH);
+      const k = Math.min((r.width - 24) / p.procW, (r.height - 28) / p.procH) * zoom;
       pageEl.style.width = p.procW * k + 'px';
       pageEl.style.height = p.procH * k + 'px';
       pageEl.querySelectorAll('.it').forEach((n, i) => applyItem(n, p.items[i]));
@@ -1198,15 +1202,28 @@ async function Editor(scr, docId) {
     for (const it of p.items) await addNode(it);
     pageEl.classList.toggle('placing', TAP_MODES.includes(mode));
     pageEl.classList.toggle('drawing', DRAW_MODES.includes(mode));
-    pageEl.onpointerdown = async (e) => {
+    pageEl.onpointerdown = (e) => {
+      if (pinching) return;
       if (selected && selected.node.contains(e.target)) return;   // түзетіліп жатқан мәтіннің ішін басу
+      if (DRAW_MODES.includes(mode)) { if (selected) deselect(); dragRect(e); return; }
+      // басу — саусақ көтерілгенде ғана (жылжытса немесе екі саусақпен үлкейтсе — басу емес)
+      const sx = e.clientX, sy = e.clientY;
+      const done = () => { pageEl.removeEventListener('pointerup', up); pageEl.removeEventListener('pointercancel', done); };
+      const up = (ev) => {
+        done();
+        if (pinching || Math.hypot(ev.clientX - sx, ev.clientY - sy) > 10) return;
+        tapAt(ev);
+      };
+      pageEl.addEventListener('pointerup', up);
+      pageEl.addEventListener('pointercancel', done);
+    };
+    const tapAt = async (e) => {
       if (selected) { deselect(); if (!mode) return; }
-      if (DRAW_MODES.includes(mode)) { dragRect(e); return; }
       if (mode === 'edit') { editAt(e); return; }
       if (mode !== 'text' && mode !== 'date') return;
       checkpoint();
       const r = pageEl.getBoundingClientRect();
-      const size = 0.04;
+      const size = Math.max(0.012, 0.04 / zoom);
       const it = {
         type: 'text', text: mode === 'date' ? new Date().toLocaleDateString('kk-KZ', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '',
         x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height - size * r.width * 0.62 / r.height,
@@ -1222,6 +1239,44 @@ async function Editor(scr, docId) {
   }
   scr.onresize = () => scr.fit?.();
   addEventListener('resize', scr.onresize);
+
+  // ---- бетті үлкейту: екі саусақпен немесе +/− батырмаларымен ----
+  const zoomBox = el(`<div class="zoom"><button data-z="-" aria-label="Кішірейту">−</button><button data-z="+" aria-label="Үлкейту">+</button></div>`);
+  s.append(zoomBox);
+  function setZoom(z, cx, cy) {
+    const old = zoom;
+    zoom = Math.max(1, Math.min(6, z));
+    if (Math.abs(zoom - old) < 0.001 || !pageEl) return;
+    const r = stage.getBoundingClientRect();
+    const fx = cx ?? r.width / 2, fy = cy ?? r.height / 2;
+    const pr = pageEl.getBoundingClientRect();
+    // үлкейту нүктесінің беттегі орны (үлес) өзгермейді
+    const ux = (r.left + fx - pr.left) / pr.width, uy = (r.top + fy - pr.top) / pr.height;
+    scr.fit?.();
+    const nr = pageEl.getBoundingClientRect();
+    stage.scrollLeft += nr.left + ux * nr.width - (r.left + fx);
+    stage.scrollTop += nr.top + uy * nr.height - (r.top + fy);
+    zoomBox.classList.toggle('on', zoom > 1.01);
+  }
+  zoomBox.querySelectorAll('button').forEach((b) => { b.onclick = () => setZoom(b.dataset.z === '+' ? zoom * 1.5 : zoom / 1.5); });
+  let pinch0 = null;
+  const tdist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  stage.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      pinching = true;
+      const r = stage.getBoundingClientRect();
+      pinch0 = { d: tdist(e.touches), z: zoom, cx: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, cy: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top };
+    }
+  }, { passive: true });
+  stage.addEventListener('touchmove', (e) => {
+    if (!pinch0 || e.touches.length !== 2) return;
+    e.preventDefault();
+    setZoom(pinch0.z * tdist(e.touches) / pinch0.d, pinch0.cx, pinch0.cy);
+  }, { passive: false });
+  stage.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) pinch0 = null;
+    if (!e.touches.length) setTimeout(() => { pinching = false; }, 50);
+  });
 
   // ---- саусақпен тіктөртбұрыш сызу (жолды жою, белгілеу) ----
   function dragRect(e) {
@@ -1391,6 +1446,8 @@ async function Editor(scr, docId) {
         saveSoon();
         toast('Қолды керек жерге сүйреп апарыңыз');
       }
+      if (t === 'scan') { show((x) => Capture(x, newSession(doc.id))); return; }
+      if (t === 'save') { exportDoc(doc.id); return; }
       if (t === 'more') {
         const pg0 = page();
         await sheet(`${cur + 1}-бет`, [
