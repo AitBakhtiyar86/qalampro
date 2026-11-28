@@ -81,6 +81,17 @@ export async function pageText(pdf, index, rotation, W) {
   const v1 = pg.getViewport({ scale: 1, rotation });
   const vp = pg.getViewport({ scale: W / v1.width, rotation });
   const tc = await pg.getTextContent();
+  // қаріптің нағыз атауы (мыс. «ABCDEF+Arial-BoldMT») — жуан/көлбеу және серифті анықтау үшін
+  try { await pg.getOperatorList(); } catch { /* атаусыз да жұмыс істейді */ }
+  const fontInfo = (name) => {
+    let f = null;
+    try { if (pg.commonObjs.has(name)) f = pg.commonObjs.get(name); } catch { /* жоқ */ }
+    const n = String(f?.name || f?.loadedName || '').replace(/^[A-Z]{6}\+/, '');
+    const bold = !!f?.bold || !!f?.black || /bold|black|heavy|semibold|demi|,b(old)?$|-b$/i.test(n);
+    const serifName = /times|georgia|garamond|cambria|book ?antiqua|palatino|serif/i.test(n) && !/sans/i.test(n);
+    const sansName = /arial|helvetica|calibri|verdana|tahoma|segoe|sans|roboto|liberation ?sans/i.test(n);
+    return { bold, serif: serifName ? true : sansName ? false : null };
+  };
   const out = [];
   for (const it of tc.items) {
     if (!it.str) continue;
@@ -88,9 +99,10 @@ export async function pageText(pdf, index, rotation, W) {
     const fh = Math.hypot(t[2], t[3]);
     if (fh < 1 || t[0] <= 0 || Math.abs(t[1]) > 0.05 * fh) continue;
     const st = tc.styles[it.fontName] || {};
+    const fi = fontInfo(it.fontName);
     const asc = st.ascent > 0.3 && st.ascent < 1.3 ? st.ascent : 0.8;
     const desc = st.descent < 0 && st.descent > -0.6 ? -st.descent : 0.2;
-    out.push({ str: it.str, x: t[4], base: t[5], w: it.width * vp.scale, fh, asc, desc, serif: /serif/i.test(st.fontFamily || '') && !/sans/i.test(st.fontFamily || '') });
+    out.push({ str: it.str, x: t[4], base: t[5], w: it.width * vp.scale, fh, asc, desc, serif: fi.serif ?? (/serif/i.test(st.fontFamily || '') && !/sans/i.test(st.fontFamily || '')), bold: fi.bold });
   }
   pg.cleanup();
   return out;

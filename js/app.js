@@ -15,7 +15,8 @@ const MARK_STYLES = [['hl', 'Бояу'], ['ul', 'Асты'], ['st', 'Сызу']]
 const markPref = { color: MARK_COLORS[0], style: 'hl' };
 const DRAW_MODES = ['cut', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+// құжаттардағы қалыпты қаріп — Arial (Windows, Mac, Android-та бірдей көрінуі үшін бірінші тұр)
+const FONT = 'Arial, "Liberation Sans", Helvetica, "Helvetica Neue", Roboto, sans-serif';
 const SERIF = '"Times New Roman", Times, "Noto Serif", "Liberation Serif", serif';
 const fontOf = (it) => (it.font === 'serif' ? SERIF : FONT);
 
@@ -1413,13 +1414,13 @@ async function Editor(scr, docId) {
     const an = analyzeText(img, { x0: run.box.x0 - pad, y0: run.box.y0 - pad, x1: run.box.x1 + pad, y1: run.box.y1 + pad });
     const m = Math.max(1.5, run.fh * 0.06), cb = an.box;
     const g = canvas(1, 1).getContext('2d');
-    g.font = `400 ${run.fh}px ${run.serif ? SERIF : FONT}`;
+    g.font = `${run.bold ? 700 : 400} ${run.fh}px ${run.serif ? SERIF : FONT}`;
     const mm = g.measureText('Ҷg');
     const asc = mm.fontBoundingBoxAscent ?? run.fh * 0.8, desc = mm.fontBoundingBoxDescent ?? run.fh * 0.2;
     const top = run.base - ((run.fh * 1.25 - asc - desc) / 2 + asc);
     checkpoint();
     const it = {
-      type: 'text', text: run.text, font: run.serif ? 'serif' : 'sans', x: run.box.x0 / W, y: top / H, size: run.fh / W, color: an.ink, bold: false,
+      type: 'text', text: run.text, font: run.serif ? 'serif' : 'sans', x: run.box.x0 / W, y: top / H, size: run.fh / W, color: an.ink, bold: !!run.bold,
       cover: { x: (cb.x0 - m) / W, y: (cb.y0 - m) / H, w: (cb.x1 - cb.x0 + 2 * m) / W, h: (cb.y1 - cb.y0 + 2 * m) / H, bg: an.bg },
     };
     p.items.push(it);
