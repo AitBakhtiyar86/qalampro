@@ -120,6 +120,11 @@ export function defaultQuad(w, h, inset = 0.04) {
 export function detectQuad(imageData) {
   const { data, width: w, height: h } = imageData;
   const g = boxBlur(boxBlur(toGray(data, w, h), w, h, 2), w, h, 2);
+  // қараңғы немесе біркелкі кадр (камера әлі ашылмаған) — қағаз жоқ
+  let sum = 0, sq = 0;
+  for (let i = 0; i < g.length; i++) { sum += g[i]; sq += g[i] * g[i]; }
+  const mean = sum / g.length, sd = Math.sqrt(Math.max(0, sq / g.length - mean * mean));
+  if (sd < 12 || mean < 25) return { quad: defaultQuad(w, h), ok: false };
   const t = otsu(g);
   const tries = [];
   for (const bright of [true, false]) {

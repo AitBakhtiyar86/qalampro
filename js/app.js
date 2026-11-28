@@ -342,7 +342,10 @@ function Capture(scr, session) {
 
   if (!live) { fallback('Камераны тікелей көрсету үшін бағдарламаны қауіпсіз (https) мекенжайдан ашу керек — әзірге телефонның өз камерасы ашылады.'); return; }
 
-  const video = el('<video playsinline muted autoplay></video>');
+  // iPhone (Safari): muted/playsInline қасиет ретінде берілмесе және play() шақырылмаса, кадр қара болып қалады
+  const video = document.createElement('video');
+  video.muted = true; video.playsInline = true; video.autoplay = true;
+  video.setAttribute('playsinline', ''); video.setAttribute('muted', ''); video.setAttribute('webkit-playsinline', '');
   const ov = el('<canvas class="ov"></canvas>');
   const flash = el('<div class="flash"></div>');
   const msg = el('<div class="msg">Қағазды кадрға толық сыйғызыңыз</div>');
@@ -353,6 +356,9 @@ function Capture(scr, session) {
     .then((st) => {
       stream = st;
       video.srcObject = st;
+      video.play().catch(() => {});
+      // кейбір телефондарда бірінші play() өтпейді — экранды басқанда қайта
+      view.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); });
       track = st.getVideoTracks()[0];
       const caps = track.getCapabilities?.() || {};
       if (caps.torch) {
@@ -368,7 +374,7 @@ function Capture(scr, session) {
   const small = canvas(320, 240);
   const loop = () => {
     timer = setTimeout(() => {
-      if (!video.videoWidth) { loop(); return; }
+      if (!video.videoWidth || video.paused || video.readyState < 2) { loop(); return; }
       const vw = video.videoWidth, vh = video.videoHeight;
       const k = 320 / Math.max(vw, vh);
       small.width = Math.round(vw * k); small.height = Math.round(vh * k);

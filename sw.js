@@ -1,5 +1,5 @@
 // Интернетсіз жұмыс істеу үшін бағдарламаның файлдарын сақтап қояды.
-const CACHE = 'qalampro-v1';
+const CACHE = 'qalampro-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/scan.js', 'js/pdf.js', 'js/store.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo-64.png'];
 
