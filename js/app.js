@@ -509,7 +509,7 @@ function Capture(scr, session) {
     b.done();
   };
 
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } }, audio: false })
     .then((st) => {
       stream = st;
       video.srcObject = st;
@@ -976,7 +976,18 @@ async function Editor(scr, docId) {
       bar.append(minus, plus);
     }
     const del = el(`<button class="s" style="margin-left:auto;color:var(--danger)" aria-label="Жою">${icon('trash')}</button>`);
-    if (it.cover) del.title = 'Түзетуді алып тастау (бастапқы мәтін қайтады)';
+    if (it.cover) {
+      del.title = 'Түзетуді алып тастау (бастапқы мәтін қайтады)';
+      const er = el(`<button class="s">Жазуды өшіру</button>`);
+      er.onclick = () => {
+        checkpoint();
+        it.erase = true; it.text = '';
+        const tn = selected.node.firstChild;
+        if (tn?.nodeType === 3) tn.nodeValue = '';
+        deselect();
+      };
+      bar.append(er);
+    }
     del.onclick = () => { checkpoint(); removeItem(it); };
     const ok = el('<button class="s on">Дайын</button>');
     ok.onclick = () => deselect();
@@ -1077,7 +1088,8 @@ async function Editor(scr, docId) {
     if (item.type === 'text') {
       item.text = textOf(node);
       // түзетілген мәтінді толық өшірсе — сол жер бос қалады (фонмен жабылған)
-      if (!item.text.trim() && !item.cover) { removeItem(item); return; }
+      // ештеңе жазылмаса — бұрынғы жазу қайтады («Жазуды өшіру» басылса ғана бос қалады)
+      if (!item.text.trim() && !item.erase) { removeItem(item); return; }
     }
     saveSoon();
     drawExtra();
@@ -1154,7 +1166,7 @@ async function Editor(scr, docId) {
     selected = null;
     const p = page();
     if (!p) { stage.append(el('<div class="empty">Бет жоқ</div>')); return; }
-    p.items = p.items.filter((it) => it.type !== 'text' || it.text.trim() || it.cover);   // бос мәтіндерді тастаймыз
+    p.items = p.items.filter((it) => it.type !== 'text' || it.text.trim() || it.erase);   // бос мәтіндерді тастаймыз
     if (!(p.proc && p.procKey === procKey(p))) {
       const b = busy('Бет ашылуда…');
       try { await enqueue(() => processPage(p)); } catch (e) { b.done(); stage.append(el(`<div class="empty">Бет ашылмады: ${esc(e?.message || e)}</div>`)); return; }
@@ -1302,7 +1314,7 @@ async function Editor(scr, docId) {
     const node = await addNode(it);
     select(it, node, true);
     saveSoon();
-    toast('Бұл бет — сурет (скан): ескі жазу жабылды, жаңасын жазыңыз', 3000);
+    toast('Бұл бет — сурет (скан): жолдың орнына жаңа мәтінді жазыңыз. Жазбасаңыз, бұрынғысы өзгеріссіз қалады.', 4000);
   }
 
   // ---- бар мәтінді сол жерде түзету ----
@@ -1513,7 +1525,7 @@ async function renderFinal(p, signs) {
   const g = c.getContext('2d');
   g.drawImage(bmp, 0, 0);
   bmp.close?.();
-  for (const it of p.items) if (it.cover) { g.fillStyle = it.cover.bg; g.fillRect(it.cover.x * W, it.cover.y * H, it.cover.w * W, it.cover.h * H); }
+  for (const it of p.items) if (it.cover && (it.text?.trim() || it.erase)) { g.fillStyle = it.cover.bg; g.fillRect(it.cover.x * W, it.cover.y * H, it.cover.w * W, it.cover.h * H); }
   for (const it of p.items) {
     if (it.type !== 'mark') continue;
     for (const [x, y, w, h, a] of markRects(it)) {
@@ -1647,7 +1659,7 @@ async function buildPdf(doc, progress) {
       const [ax, ay] = displayToPdf(R, w, h, x * dW, y * dH), [bx, by] = displayToPdf(R, w, h, (x + rw) * dW, (y + rh) * dH);
       return { x: box.x + Math.min(ax, bx), y: box.y + Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay) };
     };
-    for (const it of p.items) if (it.cover) pg.drawRectangle({ ...rectPdf(it.cover.x, it.cover.y, it.cover.w, it.cover.h), color: L.rgb(...hexRgb(it.cover.bg)) });
+    for (const it of p.items) if (it.cover && (it.text?.trim() || it.erase)) pg.drawRectangle({ ...rectPdf(it.cover.x, it.cover.y, it.cover.w, it.cover.h), color: L.rgb(...hexRgb(it.cover.bg)) });
     for (const it of p.items) {
       if (it.type !== 'mark') continue;
       for (const [x, y, rw, rh, a] of markRects(it)) {
