@@ -169,8 +169,21 @@ export function analyzeText(img, box) {
     ink = [0, 1, 2].map((c) => top.reduce((s, [, i]) => s + d[i + c], 0) / top.length);
   }
   const found = ix1 >= ix0;
+  // әріп сызығының қалыңдығы: жолдардағы бояу үзінділерінің медианасы (жуан қаріпті тану үшін)
+  const runs = [];
+  if (found) {
+    for (let y = iy0; y <= iy1; y++) {
+      let r = 0;
+      for (let x = ix0; x <= ix1 + 1; x++) {
+        if (x <= ix1 && dist((y * W + x) * 4) > 140) r++;
+        else if (r) { runs.push(r); r = 0; }
+      }
+    }
+    runs.sort((p, q) => p - q);
+  }
+  const stroke = runs.length ? runs[runs.length >> 1] : 0;
   return {
-    bg: hex(...bg), ink: hex(...ink),
+    bg: hex(...bg), ink: hex(...ink), stroke,
     box: found ? { x0: ix0, y0: iy0, x1: ix1 + 1, y1: iy1 + 1 } : { x0, y0, x1, y1 },
   };
 }

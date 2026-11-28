@@ -271,3 +271,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
   .body { padding-bottom: 40px; }
 }
 @media (max-width: 759px) { .ed .dock button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; } .ed .dock { gap: 2px; } }
+
+/* жазып жатқанда: өлшем тұтқасы жасырылады (курсорды жаппасын — өлшемді A−/A+ өзгертеді), курсор анық көрінеді */
+.it.txt.editing .rz { display: none; }
+.it.txt.editing { caret-color: #E11D48; box-shadow: 0 0 0 1.5px #E11D48; background: rgba(255,255,255,.92); min-width: 2em; }

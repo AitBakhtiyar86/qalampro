@@ -1391,7 +1391,7 @@ async function Editor(scr, docId) {
     } finally { bz.done(); }
     checkpoint();
     const it = {
-      type: 'text', text, ocr: text, font: 'serif', x: b.x0 / W, y: (base - ((fh * 1.25 - asc - desc) / 2 + asc)) / H, size: fh / W, color: an.ink, bold: false,
+      type: 'text', text, ocr: text, font: 'serif', x: b.x0 / W, y: (base - ((fh * 1.25 - asc - desc) / 2 + asc)) / H, size: fh / W, color: an.ink, bold: an.stroke > 0.12 * fh + 1.8,
       cover: { x: (b.x0 - m) / W, y: (b.y0 - m) / H, w: (b.x1 - b.x0 + 2 * m) / W, h: (b.y1 - b.y0 + 2 * m) / H, bg: an.bg },
     };
     p.items.push(it);
@@ -1413,6 +1413,8 @@ async function Editor(scr, docId) {
     const pad = run.fh * 0.15;
     const an = analyzeText(img, { x0: run.box.x0 - pad, y0: run.box.y0 - pad, x1: run.box.x1 + pad, y1: run.box.y1 + pad });
     const m = Math.max(1.5, run.fh * 0.06), cb = an.box;
+    // жуан ба: қаріп атауынан, болмаса әріп сызығының қалыңдығынан
+    run.bold = run.bold || an.stroke > 0.105 * run.fh + 1.3;
     const g = canvas(1, 1).getContext('2d');
     g.font = `${run.bold ? 700 : 400} ${run.fh}px ${run.serif ? SERIF : FONT}`;
     const mm = g.measureText('Ҷg');
