@@ -275,3 +275,19 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 /* жазып жатқанда: өлшем тұтқасы жасырылады (курсорды жаппасын — өлшемді A−/A+ өзгертеді), курсор анық көрінеді */
 .it.txt.editing .rz { display: none; }
 .it.txt.editing { caret-color: #E11D48; box-shadow: 0 0 0 1.5px #E11D48; background: rgba(255,255,255,.92); min-width: 2em; }
+
+/* беттерді нөмірлеу */
+.pnum { position: absolute; white-space: nowrap; font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; pointer-events: none; line-height: 1; }
+.numdlg p { margin: 6px 4px 8px; }
+.ngrid { display: flex; gap: 14px; align-items: stretch; margin: 0 4px 6px; }
+.npage { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: 44px 54px 44px; gap: 4px; padding: 6px; border: 2px solid var(--line); border-radius: 10px; background: #F8FAFC; }
+.npage span { grid-column: 1 / 4; border-top: 1px dashed #CBD5E1; border-bottom: 1px dashed #CBD5E1; background: repeating-linear-gradient(#fff 0 6px, #E2E8F0 6px 7px); }
+.nlbl { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 16px 0; }
+.nc { border-radius: 8px; display: grid; place-items: center; background: #fff; border: 1px solid var(--line); }
+.nc i { width: 14px; height: 6px; border-radius: 2px; background: #CBD5E1; }
+.nc.on { background: #6366F1; border-color: #6366F1; }
+.nc.on i { background: #fff; }
+.numdlg .chip.on { background: #6366F1; border-color: #6366F1; color: #fff; }
+.nrow { display: flex; align-items: center; gap: 10px; margin: 8px 4px 12px; font-size: 15px; }
+.nrow input[type=number] { width: 80px; padding: 8px 10px; border-radius: 10px; border: 2px solid var(--line); font-size: 16px; -webkit-user-select: text; user-select: text; }
+.nrow input[type=checkbox] { width: 20px; height: 20px; accent-color: #6366F1; }

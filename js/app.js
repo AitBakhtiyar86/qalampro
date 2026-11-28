@@ -98,6 +98,55 @@ function confirmBox(title, text, okLabel = 'Иә', red = false) {
   });
 }
 
+// ---- беттерді нөмірлеу ----
+const NUM_FMTS = { n: (n) => `${n}`, dash: (n) => `- ${n} -`, of: (n, N) => `${n} / ${N}` };
+/** i-беттің нөмірі (жазуы) немесе null. */
+function numLabel(num, i, N) {
+  if (!num || (num.skipFirst && i === 0)) return null;
+  return (NUM_FMTS[num.fmt] || NUM_FMTS.n)(num.start + i, num.start + N - 1);
+}
+const NUM_MARGIN = 28, NUM_SIZE = 11;   // пункт: жиектен ~1 см, 11 pt
+/** Беттегі нөмірдің орны (үлеспен, жоғарғы сол бұрыштан): {x, base, anchor}. */
+function numPlace(num, wPt, hPt) {
+  const x = num.al === 'l' ? NUM_MARGIN / wPt : num.al === 'r' ? 1 - NUM_MARGIN / wPt : 0.5;
+  const base = num.pos === 't' ? (NUM_MARGIN + NUM_SIZE * 0.75) / hPt : 1 - NUM_MARGIN / hPt;
+  return { x, base, anchor: num.al === 'l' ? 0 : num.al === 'r' ? 1 : 0.5 };
+}
+
+function numberDialog(cur) {
+  const st = { pos: 'b', al: 'c', fmt: 'n', start: 1, skipFirst: false, ...(cur || {}) };
+  return new Promise((resolve) => {
+    const cell = (pos, al) => `<button class="nc" data-p="${pos}" data-a="${al}" aria-label="${pos === 't' ? 'Жоғарыда' : 'Төменде'}, ${al === 'l' ? 'солда' : al === 'r' ? 'оңда' : 'ортасында'}"><i></i></button>`;
+    const v = el(`<div class="veil center"><div class="sheet numdlg"><h2>Беттерді нөмірлеу</h2>
+      <p>Нөмірдің орны:</p>
+      <div class="ngrid"><div class="npage">${['l', 'c', 'r'].map((a) => cell('t', a)).join('')}<span></span>${['l', 'c', 'r'].map((a) => cell('b', a)).join('')}</div>
+        <div class="nlbl"><b>Жоғарыда</b><b>Төменде</b></div></div>
+      <p>Түрі:</p>
+      <div class="chips fm"><button class="chip" data-f="n">1, 2, 3</button><button class="chip" data-f="dash">- 1 -</button><button class="chip" data-f="of">1 / 7</button></div>
+      <label class="nrow">Неден басталады: <input type="number" class="st" min="0" max="9999" inputmode="numeric"></label>
+      <label class="nrow"><input type="checkbox" class="sk"> Бірінші бетке қоймау (титул парақ)</label>
+      <div class="row2">${cur ? '<button class="red rm">Алып тастау</button>' : ''}<button class="no">Болдырмау</button><button class="ok">Қою</button></div></div></div>`);
+    const paint = () => {
+      v.querySelectorAll('.nc').forEach((b) => b.classList.toggle('on', b.dataset.p === st.pos && b.dataset.a === st.al));
+      v.querySelectorAll('.fm .chip').forEach((b) => b.classList.toggle('on', b.dataset.f === st.fmt));
+    };
+    v.querySelectorAll('.nc').forEach((b) => { b.onclick = () => { st.pos = b.dataset.p; st.al = b.dataset.a; paint(); }; });
+    v.querySelectorAll('.fm .chip').forEach((b) => { b.onclick = () => { st.fmt = b.dataset.f; paint(); }; });
+    const si = v.querySelector('.st'), sk = v.querySelector('.sk');
+    si.value = st.start; sk.checked = st.skipFirst;
+    const done = (val) => { v.remove(); resolve(val); };
+    v.querySelector('.no').onclick = () => done(undefined);
+    v.querySelector('.rm')?.addEventListener('click', () => done(null));
+    v.querySelector('.ok').onclick = () => {
+      st.start = Math.max(0, Math.min(9999, parseInt(si.value, 10) || 1));
+      st.skipFirst = sk.checked;
+      done(st);
+    };
+    paint();
+    document.body.append(v);
+  });
+}
+
 function askName(title, value, okLabel = 'Сақтау') {
   return new Promise((resolve) => {
     const v = el(`<div class="veil center"><div class="sheet"><h2>${esc(title)}</h2>
@@ -900,6 +949,20 @@ async function Editor(scr, docId) {
     return pageSizeFor(p.procW, p.procH);
   };
 
+  // беттің нөмірі — экранда да көрінеді (сақтағанда PDF-ке жазылады)
+  const drawNum = () => {
+    pageEl?.querySelector('.pnum')?.remove();
+    const label = pageEl && numLabel(doc.num, cur, pages.length);
+    if (!label) return;
+    const [wPt, hPt] = ptSize(page());
+    const pl = numPlace(doc.num, wPt, hPt);
+    const k = pageEl.clientWidth / wPt;
+    const n = el(`<div class="pnum"></div>`);
+    n.textContent = label;
+    n.style.cssText = `left:${pl.x * 100}%;top:${pl.base * 100}%;font-size:${NUM_SIZE * k}px;transform:translate(${-pl.anchor * 100}%,-80%)`;
+    pageEl.append(n);
+  };
+
   const drawStrip = () => {
     s.querySelector('.pg').textContent = `Бет ${cur + 1} / ${pages.length}`;
     strip.replaceChildren();
@@ -1197,6 +1260,7 @@ async function Editor(scr, docId) {
       pageEl.style.width = p.procW * k + 'px';
       pageEl.style.height = p.procH * k + 'px';
       pageEl.querySelectorAll('.it').forEach((n, i) => applyItem(n, p.items[i]));
+      drawNum();
     };
     fit();
     scr.fit = fit;
@@ -1462,6 +1526,14 @@ async function Editor(scr, docId) {
               await enqueue(() => processPage(p)); await Store.putPage(p);
             }));
           } }]),
+          { label: doc.num ? 'Беттерді нөмірлеу (өзгерту)' : 'Беттерді нөмірлеу', icon: 'text', run: async () => {
+            const r = await numberDialog(doc.num);
+            if (r === undefined) return;
+            if (r) doc.num = r; else delete doc.num;
+            await Store.putDoc(doc);
+            drawNum();
+            toast(r ? 'Беттер нөмірленді — сақтағанда PDF-ке жазылады' : 'Нөмірлер алынды');
+          } },
           { label: 'Бетті бұру (90°)', icon: 'rotate', run: async () => {
             const p = page();
             if ((p.items.length || p.cuts?.length) && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін, қолдар және жойылған жолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
@@ -1683,6 +1755,18 @@ async function buildPdf(doc, progress) {
   const srcs = new Map();
   const signs = await Store.listSigns();
   const signImg = new Map();
+  const N = doc.pages.length;
+  const font = doc.num ? await out.embedFont(L.StandardFonts.Helvetica) : null;
+  // беттің нөмірі (векторлық мәтін), бет қалай бұрылса да дұрыс тұрады
+  const putNum = (pg, i, R, box) => {
+    const label = numLabel(doc.num, i, N);
+    if (!label) return;
+    const w = box.width, h = box.height, dW = R % 180 ? h : w, dH = R % 180 ? w : h;
+    const pl = numPlace(doc.num, dW, dH);
+    const tw = font.widthOfTextAtSize(label, NUM_SIZE);
+    const [x, y] = displayToPdf(R, w, h, pl.x * dW - tw * pl.anchor, pl.base * dH);
+    pg.drawText(label, { x: box.x + x, y: box.y + y, size: NUM_SIZE, font, color: L.rgb(0.1, 0.1, 0.1), rotate: degrees(R) });
+  };
   for (const [i, id] of doc.pages.entries()) {
     progress(i);
     const p = await Store.getPage(id);
@@ -1694,6 +1778,7 @@ async function buildPdf(doc, progress) {
       const pg = out.addPage([pw, ph]);
       const k = Math.min(pw / f.w, ph / f.h);
       pg.drawImage(img, { x: (pw - f.w * k) / 2, y: (ph - f.h * k) / 2, width: f.w * k, height: f.h * k });
+      if (font) putNum(pg, i, 0, { x: 0, y: 0, width: pw, height: ph });
       continue;
     }
     let src = srcs.get(p.src);
@@ -1740,6 +1825,7 @@ async function buildPdf(doc, progress) {
       out.addPage(pg);
       box = pg.getCropBox();
     }
+    if (font) putNum(pg, i, R, box);
     if (!p.items?.length) continue;
     const w = box.width, h = box.height;
     const dW = R % 180 ? h : w, dH = R % 180 ? w : h;
