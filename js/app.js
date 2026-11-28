@@ -1967,7 +1967,15 @@ function MergePick(scr) {
 // ---------- іске қосу ----------
 
 if ('serviceWorker' in navigator && window.isSecureContext && location.hostname !== 'localhost') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadSw = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+  // жаңа нұсқа орнатылды: басты бетте болса — бірден жаңартамыз, әйтпесе ескертеміз
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSw || swReloaded) return;
+    if (document.querySelector('.tools3')) { swReloaded = true; location.reload(); }
+    else toast('QalamPRO жаңарды — жаңа нұсқа үшін бетті жаңартыңыз (F5)', 5000);
+  });
 }
 history.replaceState({ d: 0 }, '');
 show(Home, { replace: true });

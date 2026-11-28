@@ -1,5 +1,5 @@
 // Интернетсіз жұмыс істеу үшін бағдарламаның файлдарын сақтап қояды.
-const CACHE = 'qalampro-v16';
+const CACHE = 'qalampro-v17';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/scan.js', 'js/pdf.js', 'js/store.js', 'js/pdfdoc.js', 'js/edit.js', 'js/ocr.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdf-lib/pdf-lib.esm.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo-64.png'];
 
@@ -12,7 +12,9 @@ self.addEventListener('activate', (e) => {
 // алдымен желіден (жаңа нұсқа болса), болмаса — сақталғаннан
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then((r) => {
+  // браузердің өз кэшін айналып өту (жаңа нұсқа бірден келуі үшін; өзгермесе 304 — жылдам)
+  const same = new URL(e.request.url).origin === self.location.origin;
+  e.respondWith(fetch(e.request, same ? { cache: 'no-cache' } : undefined).then((r) => {
     const copy = r.clone();
     caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
     return r;
