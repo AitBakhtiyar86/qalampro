@@ -873,7 +873,17 @@ async function Editor(scr, docId) {
       <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
       <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
       <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
-      <button data-t="more" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
+      <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
+      <div class="pgx wide"><b>БЕТТЕР</b>
+        <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
+        <button data-t="x:num" title="Беттерді нөмірлеу"><em>1·2</em></button>
+        <button data-t="x:addpdf" title="PDF қосу (соңына біріктіру)">${icon('merge')}</button>
+        <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
+        <button data-t="x:rotate" title="Бетті бұру (90°)">${icon('rotate')}</button>
+        <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>
+        <button data-t="x:down" title="Бетті артқа жылжыту">${icon('down')}</button>
+        <button data-t="x:del" class="red" title="Бетті жою">${icon('trash')}</button>
+      </div>
     </div>
   </div>`);
   app.append(s);
@@ -965,6 +975,7 @@ async function Editor(scr, docId) {
 
   const drawStrip = () => {
     s.querySelector('.pg').textContent = `Бет ${cur + 1} / ${pages.length}`;
+    s.querySelector('[data-t="x:crop"]').disabled = page()?.kind === 'pdf';
     strip.replaceChildren();
     pages.forEach((p, i) => {
       const t = el(`<button class="th ${i === cur ? 'on' : ''}" ${p.thumb ? `style="background-image:url(${p.thumb})"` : ''}><span>${i + 1}</span></button>`);
@@ -1515,18 +1526,24 @@ async function Editor(scr, docId) {
       }
       if (t === 'scan') { show((x) => Capture(x, newSession(doc.id))); return; }
       if (t === 'save') { exportDoc(doc.id); return; }
-      if (t === 'more') {
-        const pg0 = page();
-        await sheet(`${cur + 1}-бет`, [
-          { label: 'Күнді қою', icon: 'calendar', run: () => setMode('date') },
-          ...(pg0.kind === 'pdf' ? [] : [{ label: 'Жиектерін түзету / сүзгі', icon: 'crop', run: () => {
+      if (t === 'more') await sheet(`${cur + 1}-бет`, moreItems());
+      if (t.startsWith('x:')) moreItems().find((m) => m.key === t.slice(2))?.run();
+    };
+  });
+
+  /** «Тағы» әрекеттері (телефонда — тізім, кең экранда — сол жақ панельдегі батырмалар). */
+  function moreItems() {
+    const pg0 = page();
+    return [
+          { key: 'date', label: 'Күнді қою', icon: 'calendar', run: () => setMode('date') },
+          ...(pg0.kind === 'pdf' ? [] : [{ key: 'crop', label: 'Жиектерін түзету / сүзгі', icon: 'crop', run: () => {
             const p = page(), q0 = JSON.stringify(p.quad), r0 = p.rotation;
             show((x) => Adjust(x, p, async () => {
               if (p.cuts?.length && (JSON.stringify(p.quad) !== q0 || p.rotation !== r0)) p.cuts = [];   // пішіні өзгерсе, жойылған жолдар қайтады
               await enqueue(() => processPage(p)); await Store.putPage(p);
             }));
           } }]),
-          { label: doc.num ? 'Беттерді нөмірлеу (өзгерту)' : 'Беттерді нөмірлеу', icon: 'text', run: async () => {
+          { key: 'num', label: doc.num ? 'Беттерді нөмірлеу (өзгерту)' : 'Беттерді нөмірлеу', icon: 'text', run: async () => {
             const r = await numberDialog(doc.num);
             if (r === undefined) return;
             if (r) doc.num = r; else delete doc.num;
@@ -1534,16 +1551,16 @@ async function Editor(scr, docId) {
             drawNum();
             toast(r ? 'Беттер нөмірленді — сақтағанда PDF-ке жазылады' : 'Нөмірлер алынды');
           } },
-          { label: 'Бетті бұру (90°)', icon: 'rotate', run: async () => {
+          { key: 'rotate', label: 'Бетті бұру (90°)', icon: 'rotate', run: async () => {
             const p = page();
             if ((p.items.length || p.cuts?.length) && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін, қолдар және жойылған жолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
             for (let i = hist.length - 1; i >= 0; i--) if (hist[i].id === p.id) hist.splice(i, 1);
             unBtn.disabled = !hist.length;
             p.rotation = (p.rotation + 90) % 360; p.items = []; p.cuts = []; await enqueue(() => processPage(p)); await Store.putPage(p); drawPage(); drawStrip(); } },
-          { label: 'Бетті алға жылжыту', icon: 'up', run: async () => { if (cur > 0) { [pages[cur - 1], pages[cur]] = [pages[cur], pages[cur - 1]]; cur--; await persistOrder(); } } },
-          { label: 'Бетті артқа жылжыту', icon: 'down', run: async () => { if (cur < pages.length - 1) { [pages[cur + 1], pages[cur]] = [pages[cur], pages[cur + 1]]; cur++; await persistOrder(); } } },
-          { label: 'Бет қосу (сканерлеу)', icon: 'camera', run: () => show((x) => Capture(x, newSession(doc.id))) },
-          { label: 'PDF қосу (соңына біріктіру)', icon: 'merge', run: async () => {
+          { key: 'up', label: 'Бетті алға жылжыту', icon: 'up', run: async () => { if (cur > 0) { [pages[cur - 1], pages[cur]] = [pages[cur], pages[cur - 1]]; cur--; await persistOrder(); } } },
+          { key: 'down', label: 'Бетті артқа жылжыту', icon: 'down', run: async () => { if (cur < pages.length - 1) { [pages[cur + 1], pages[cur]] = [pages[cur], pages[cur + 1]]; cur++; await persistOrder(); } } },
+          { key: 'addscan', label: 'Бет қосу (сканерлеу)', icon: 'camera', run: () => show((x) => Capture(x, newSession(doc.id))) },
+          { key: 'addpdf', label: 'PDF қосу (соңына біріктіру)', icon: 'merge', run: async () => {
             const files = await pickPdfFiles(true);
             if (!files.length) return;
             const b = busy('PDF қосылуда…');
@@ -1558,7 +1575,7 @@ async function Editor(scr, docId) {
             b.done();
             await persistOrder();
           } },
-          { label: 'Бетті жою', icon: 'trash', red: true, run: async () => {
+          { key: 'del', label: 'Бетті жою', icon: 'trash', red: true, run: async () => {
             if (pages.length === 1) { toast('Соңғы бетті жоюға болмайды — құжатты басты беттен жойыңыз'); return; }
             if (!(await confirmBox(`${cur + 1}-бетті жою керек пе?`, '', 'Жою', true))) return;
             const [gone] = pages.splice(cur, 1);
@@ -1566,10 +1583,8 @@ async function Editor(scr, docId) {
             cur = Math.min(cur, pages.length - 1);
             await persistOrder();
           } },
-        ]);
-      }
-    };
-  });
+    ];
+  }
 
   async function persistOrder() {
     doc.pages = pages.map((p) => p.id);

@@ -305,3 +305,17 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 @media (min-width: 760px) and (max-height: 600px) {
   .ed .dock button span { display: none; }
 }
+
+/* «Тағы» әрекеттері кең экранда — сол жақ панельдің астында, Mac-тағыдай дөңгелек батырмалар */
+.ed .dock .pgx { display: none; }
+@media (min-width: 760px) {
+  .ed .dock .narrow { display: none; }
+  .ed .dock .pgx { display: grid; grid-template-columns: repeat(2, 30px); gap: clamp(4px, .9vh, 8px); justify-content: center; margin-top: auto; padding-top: clamp(4px, 1.2vh, 12px); }
+  .ed .dock .pgx b { grid-column: 1 / 3; text-align: center; font-size: 9.5px; letter-spacing: .5px; color: rgba(255,255,255,.6); }
+  .ed .dock .pgx button { width: 30px; height: 30px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); border: .6px solid rgba(255,255,255,.25); color: #fff; }
+  .ed .dock .pgx button:hover { background: rgba(255,255,255,.28); }
+  .ed .dock .pgx button.red:hover { background: #D946EF; }
+  .ed .dock .pgx button:disabled { opacity: .3; }
+  .ed .dock .pgx button svg.i { width: 15px; height: 15px; }
+  .ed .dock .pgx em { font-style: normal; font-size: 10px; font-weight: 800; }
+}
