@@ -93,6 +93,59 @@ export function planCut(img, rough, k) {
   return { x0, y0, x1, y1, bb: Math.max(bb, y1) };
 }
 
+/**
+ * Кестеге жол қосу: таңдалған жолды сызықтарға тартады, ұяшықтарын және фонын табады,
+ * астына жол сиятын бос орынды іздейді. Қайтарады: {x0,y0,x1,y1,bb,cells:[[cx0,cx1,bg]]} немесе {full:true}/null.
+ * bb — төмен жылжитын блоктың соңы (одан төмен кемінде жол биіктігі + 4pt бос).
+ */
+export function planAddRow(img, rough, k) {
+  const c = planCut(img, rough, k);
+  if (!c) return null;
+  const W = img.width, H = img.height, { data } = img;
+  const { x0, x1, y0, y1 } = c, h = y1 - y0, need = h + 4 * k, floor = H - 4 * k;
+  let bb = null, blank = 0;
+  for (let y = y1; y < floor; y++) {
+    let empty = true;
+    for (let x = x0; x < x1; x++) {
+      const i = (y * W + x) * 4;
+      if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) { empty = false; break; }
+    }
+    blank = empty ? blank + 1 : 0;
+    if (blank >= need) { bb = y - blank + 1 + Math.round(0.25 * k); break; }
+  }
+  if (bb === null) return { full: true, ...c };
+  // ұяшықтар: жолдың ішіндегі тік сызықтардың арасы
+  const iy0 = clampI(y0 + Math.min(2 * k, h / 4), 0, H), iy1 = clampI(y1 - Math.min(2 * k, h / 4), 0, H);
+  let xs = lines(img, x0, iy0, x1, Math.max(iy1, iy0 + 1), true, 0.8);
+  if (!xs.length || xs[0] > x0 + 4 * k) xs.unshift(x0 - 1.3 * k);
+  if (xs[xs.length - 1] < x1 - 4 * k) xs.push(x1 + 1.3 * k);
+  const pad = 1.3 * k, cells = [];
+  for (let j = 0; j + 1 < xs.length; j++) {
+    const cx0 = Math.round(xs[j] + pad), cx1 = Math.round(xs[j + 1] - pad);
+    if (cx1 - cx0 < 2) continue;
+    cells.push([cx0, cx1, edgeColor(img, cx0, Math.round(y0 + pad), cx1, Math.round(y1 - pad))]);
+  }
+  return { x0, y0, x1, y1, bb: Math.max(bb, y1), cells };
+}
+
+/** Аймақ шетіндегі ең жиі түс (фон), '#rrggbb'. */
+function edgeColor(img, x0, y0, x1, y1) {
+  const { data, width: W, height: H } = img;
+  const cnt = new Map();
+  const add = (x, y) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i = (y * W + x) * 4, key = (data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | (data[i + 2] >> 3);
+    const e = cnt.get(key) || [0, 0, 0, 0];
+    e[0]++; e[1] += data[i]; e[2] += data[i + 1]; e[3] += data[i + 2];
+    cnt.set(key, e);
+  };
+  for (let x = x0; x < x1; x++) { add(x, y0); add(x, y1 - 1); }
+  for (let y = y0; y < y1; y++) { add(x0, y); add(x1 - 1, y); }
+  let best = null;
+  for (const e of cnt.values()) if (!best || e[0] > best[0]) best = e;
+  return best ? hex(best[1] / best[0], best[2] / best[0], best[3] / best[0]) : '#ffffff';
+}
+
 /** Жойылған жолдарды суретке қолданады (c — canvas). cuts — бет өлшемінің үлесімен. */
 export function applyCutsCanvas(c, cuts) {
   if (!cuts?.length) return;
@@ -103,6 +156,19 @@ export function applyCutsCanvas(c, cuts) {
     const y0 = Math.round(cut.y0 * H), y1 = Math.round(cut.y1 * H), bb = Math.round(cut.bb * H);
     const h = y1 - y0, mh = bb - y1, w = x1 - x0;
     if (w <= 0 || h <= 0) continue;
+    if (cut.add) {
+      // жол қосу: астындағы блок h-қа төмен, жолдың көшірмесі астына, ұяшықтары фонмен
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = mh + h;
+      tmp.getContext('2d').drawImage(c, x0, y0, w, mh + h, 0, 0, w, mh + h);
+      g.drawImage(tmp, 0, h, w, mh, x0, y1 + h, w, mh);
+      g.drawImage(tmp, 0, 0, w, h, x0, y1, w, h);
+      for (const [a, b, bg] of cut.cells || []) {
+        g.fillStyle = bg;
+        g.fillRect(Math.round(a * W), y1 + Math.round(cut.pad * H), Math.round((b - a) * W), h - 2 * Math.round(cut.pad * H));
+      }
+      continue;
+    }
     if (mh > 0) {
       const tmp = document.createElement('canvas');
       tmp.width = w; tmp.height = mh;
@@ -117,6 +183,7 @@ export function applyCutsCanvas(c, cuts) {
 /** Жоюға дейінгі нүкте (үлеспен) жойғаннан кейін қайда тұрады. null — жойылған аймақта. */
 export function mapThroughCut(cut, x, y) {
   if (x < cut.x0 || x > cut.x1) return [x, y];
+  if (cut.add) return y >= cut.y1 && y < cut.bb ? [x, y + (cut.y1 - cut.y0)] : [x, y];
   if (y >= cut.y0 && y < cut.y1) return null;
   if (y >= cut.y1 && y < cut.bb) return [x, y - (cut.y1 - cut.y0)];
   return [x, y];

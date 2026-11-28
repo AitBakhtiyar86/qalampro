@@ -4,7 +4,7 @@ import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
 import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
 import { ocrLine, ocrReady } from './ocr.js';
-import { planCut, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
+import { planCut, planAddRow, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
 
 const MAX_PAGES = 100;
 const app = document.getElementById('app');
@@ -13,7 +13,7 @@ const TEXT_COLORS = ['#111827', '#1D4ED8', '#C81E1E'];
 const MARK_COLORS = ['#FDE047', '#86EFAC', '#F9A8D4', '#7DD3FC'];
 const MARK_STYLES = [['hl', 'Бояу'], ['ul', 'Асты'], ['st', 'Сызу']];
 const markPref = { color: MARK_COLORS[0], style: 'hl' };
-const DRAW_MODES = ['cut', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
+const DRAW_MODES = ['cut', 'addrow', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // құжаттардағы қалыпты қаріп — Arial (Windows, Mac, Android-та бірдей көрінуі үшін бірінші тұр)
 const FONT = 'Arial, "Liberation Sans", Helvetica, "Helvetica Neue", Roboto, sans-serif';
@@ -48,6 +48,7 @@ const ICONS = {
   print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M8.1 15.9L20 4"/>',
+  addrow: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.5h18M3 15h18"/><path d="M12 10.8v3M10.5 12.3h3"/>',
   mark: '<path d="M9 15l-3 3v3h3l3-3"/><path d="M9 15l7-11 4 3-7 11z"/><path d="M14 21h7"/>',
   cursor: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9v6M20 9v6"/>',
 };
@@ -872,6 +873,7 @@ async function Editor(scr, docId) {
       <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
       <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
       <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
+      <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
       <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
       <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
       <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
@@ -1023,6 +1025,7 @@ async function Editor(scr, docId) {
     date: 'Күнді қоятын жерді басыңыз',
     edit: 'Өзгертетін мәтінді басыңыз — сол жерде түзетесіз (кесте ұяшығы да)',
     cut: 'Жойылатын жолдарды саусақпен қоршаңыз — астындағысы жоғары көтеріледі',
+    addrow: 'Кестенің бір жолын саусақпен қоршаңыз — астына дәл сондай бос жол қосылады',
     mark: 'Белгілейтін мәтінді саусақпен қоршаңыз',
   };
   function drawExtra() {
@@ -1374,10 +1377,10 @@ async function Editor(scr, docId) {
       const rect = { x0: Math.min(sx, ex) / r.width, y0: Math.min(sy, ey) / r.height, x1: Math.max(sx, ex) / r.width, y1: Math.max(sy, ey) / r.height };
       if ((rect.x1 - rect.x0) * r.width < 10 || (rect.y1 - rect.y0) * r.height < 4) {
         box.remove();
-        toast(mode === 'cut' ? 'Жойылатын жолдарды саусақпен сүйреп қоршаңыз' : 'Мәтінді саусақпен сүйреп қоршаңыз');
+        toast(mode === 'cut' ? 'Жойылатын жолдарды саусақпен сүйреп қоршаңыз' : mode === 'addrow' ? 'Кестенің жолын саусақпен сүйреп қоршаңыз' : 'Мәтінді саусақпен сүйреп қоршаңыз');
         return;
       }
-      try { if (mode === 'cut') await doCut(rect, box); else await doMark(rect, box); }
+      try { if (mode === 'cut') await doCut(rect, box); else if (mode === 'addrow') await doAddRow(rect, box); else await doMark(rect, box); }
       catch (err) { box.remove(); toast('Болмады: ' + (err?.message || err), 3500); }
     };
   }
@@ -1412,6 +1415,35 @@ async function Editor(scr, docId) {
     await Store.putPage(p);
     await drawPage();
     drawStrip();
+  }
+
+  async function doAddRow(rect, box) {
+    const p = page();
+    if ((p.cuts?.length || 0) >= 15) { box.remove(); toast('Бір бетте өзгеріс тым көп — алдымен PDF етіп сақтап, қайта ашыңыз', 3500); return; }
+    const img = await raster(p);
+    const W = img.width, H = img.height, k = W / ptSize(p)[0];
+    const plan = planAddRow(img, { x0: rect.x0 * W, y0: rect.y0 * H, x1: rect.x1 * W, y1: rect.y1 * H }, k);
+    if (!plan) { box.remove(); return; }
+    Object.assign(box.style, { left: plan.x0 / W * 100 + '%', top: plan.y0 / H * 100 + '%', width: (plan.x1 - plan.x0) / W * 100 + '%', height: (plan.y1 - plan.y0) / H * 100 + '%' });
+    box.classList.add('snap');
+    await sleep(350);
+    if (plan.full) { box.remove(); toast('Бетте орын жетпейді — кестенің астында жаңа жол сиятын бос орын жоқ', 4000); return; }
+    checkpoint();
+    const cut = { add: true, x0: plan.x0 / W, x1: plan.x1 / W, y0: plan.y0 / H, y1: plan.y1 / H, bb: plan.bb / H,
+      pad: 1.3 * k / H, cells: plan.cells.map(([a, b, bg]) => [a / W, b / W, bg]) };
+    for (const it of p.items) {
+      const [ax, ay] = anchor(it);
+      const dy = mapThroughCut(cut, ax, ay)[1] - ay;
+      it.y += dy;
+      if (it.cover) it.cover.y += dy;
+    }
+    p.cuts = [...(p.cuts || []), cut];
+    const b = busy('Жол қосылуда…');
+    try { await enqueue(() => processPage(p)); } finally { b.done(); }
+    await Store.putPage(p);
+    await drawPage();
+    drawStrip();
+    toast('Бос жол қосылды — «Мәтін» арқылы толтырыңыз', 3000);
   }
 
   async function doMark(rect, box) {
@@ -1822,6 +1854,20 @@ async function buildPdf(doc, progress) {
         }
         const c = p.cuts[k - 1];
         const X0 = c.x0 * W2, X1 = c.x1 * W2, T = H2 - c.y0 * H2, B = H2 - c.y1 * H2, BB = H2 - c.bb * H2, hh = T - B;
+        if (c.add) {
+          // жол қосу: астындағы блок пен жолдың көшірмесі hh-қа төмен, ұяшықтары фонмен
+          pg.pushOperators(L.pushGraphicsState(), L.rectangle(-10, -10, W2 + 20, H2 + 20), L.rectangle(X0, BB - hh, X1 - X0, B - BB + hh), L.clipEvenOdd(), L.endPath());
+          draw(k - 1);
+          pg.pushOperators(L.popGraphicsState());
+          pg.pushOperators(L.pushGraphicsState(), L.rectangle(X0, BB - hh, X1 - X0, T - BB), L.clip(), L.endPath(), L.concatTransformationMatrix(1, 0, 0, 1, 0, -hh));
+          draw(k - 1);
+          pg.pushOperators(L.popGraphicsState());
+          const pad = c.pad * H2;
+          for (const [a, b, bg] of c.cells || []) {
+            pg.drawRectangle({ x: a * W2, y: B - hh + pad, width: (b - a) * W2, height: hh - 2 * pad, color: L.rgb(...hexRgb(bg)) });
+          }
+          return;
+        }
         pg.pushOperators(L.pushGraphicsState(), L.rectangle(-10, -10, W2 + 20, H2 + 20), L.rectangle(X0, BB, X1 - X0, T - BB), L.clipEvenOdd(), L.endPath());
         draw(k - 1);
         pg.pushOperators(L.popGraphicsState());
