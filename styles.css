@@ -291,3 +291,17 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .nrow { display: flex; align-items: center; gap: 10px; margin: 8px 4px 12px; font-size: 15px; }
 .nrow input[type=number] { width: 80px; padding: 8px 10px; border-radius: 10px; border: 2px solid var(--line); font-size: 16px; -webkit-user-select: text; user-select: text; }
 .nrow input[type=checkbox] { width: 20px; height: 20px; accent-color: #6366F1; }
+
+/* кең экранда сол жақ панель экран биіктігіне сыяды (Windows-та масштаб үлкен болса да) */
+@media (min-width: 760px) {
+  .ed .dock { gap: clamp(2px, .7vh, 6px); padding: clamp(8px, 1.6vh, 18px) 6px; overflow-y: auto; scrollbar-width: none; }
+  .ed .dock::-webkit-scrollbar { display: none; }
+  .ed .dock button { width: 74px; padding: clamp(2px, .5vh, 6px) 2px; gap: 2px; font-size: clamp(9px, 1.25vh, 10.5px); white-space: nowrap; }
+  .ed .dock button i { width: clamp(28px, 4.6vh, 44px); height: clamp(28px, 4.6vh, 44px); border-radius: clamp(8px, 1.2vh, 12px); }
+  .ed .dock button i svg.i { width: clamp(16px, 2.4vh, 22px); height: clamp(16px, 2.4vh, 22px); }
+  .ed .dock .gap { margin-bottom: clamp(4px, 1.6vh, 18px); }
+}
+/* өте аласа экранда — тек белгішелер (атауы тышқанды апарғанда шығады) */
+@media (min-width: 760px) and (max-height: 600px) {
+  .ed .dock button span { display: none; }
+}
