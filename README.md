@@ -26,5 +26,6 @@ node test/pdf.test.mjs сурет.jpg шығыс.pdf
 ## Кітапханалар (`vendor/`)
 - [pdf.js](https://github.com/mozilla/pdf.js) 4.10.38 (legacy) — PDF-ті көрсету, Apache-2.0
 - [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1 — PDF жинау, MIT
+- [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 + core 7.0.0 — скан беттегі жазуды тану, Apache-2.0; тіл деректері kaz, rus (4.0.0_best_int, @tesseract.js-data)
 
-Екеуі де тек керек кезде жүктеледі.
+Барлығы тек керек кезде жүктеледі (тану құралы — скан бетте «Түзету» алғаш басылғанда).

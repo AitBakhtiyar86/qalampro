@@ -203,7 +203,7 @@ export function textRunAt(runs, px, py) {
   });
   const bs = part.map(box);
   return {
-    text: text.trim(), fh: hit.fh, base: hit.base,
+    text: text.trim(), fh: hit.fh, base: hit.base, serif: hit.serif,
     box: { x0: Math.min(...bs.map((b) => b.x0)), x1: Math.max(...bs.map((b) => b.x1)), y0: Math.min(...bs.map((b) => b.y0)), y1: Math.max(...bs.map((b) => b.y1)) },
   };
 }

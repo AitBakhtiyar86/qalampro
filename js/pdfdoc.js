@@ -90,7 +90,7 @@ export async function pageText(pdf, index, rotation, W) {
     const st = tc.styles[it.fontName] || {};
     const asc = st.ascent > 0.3 && st.ascent < 1.3 ? st.ascent : 0.8;
     const desc = st.descent < 0 && st.descent > -0.6 ? -st.descent : 0.2;
-    out.push({ str: it.str, x: t[4], base: t[5], w: it.width * vp.scale, fh, asc, desc });
+    out.push({ str: it.str, x: t[4], base: t[5], w: it.width * vp.scale, fh, asc, desc, serif: /serif/i.test(st.fontFamily || '') && !/sans/i.test(st.fontFamily || '') });
   }
   pg.cleanup();
   return out;

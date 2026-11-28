@@ -3,6 +3,7 @@ import { detectQuad, defaultQuad, warp, outputSize, applyFilter, orderQuad, dete
 import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
 import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
+import { ocrLine, ocrReady } from './ocr.js';
 import { planCut, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
 
 const MAX_PAGES = 100;
@@ -15,6 +16,8 @@ const markPref = { color: MARK_COLORS[0], style: 'hl' };
 const DRAW_MODES = ['cut', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+const SERIF = '"Times New Roman", Times, "Noto Serif", "Liberation Serif", serif';
+const fontOf = (it) => (it.font === 'serif' ? SERIF : FONT);
 
 // ---------- кішкентай көмекшілер ----------
 
@@ -966,7 +969,10 @@ async function Editor(scr, docId) {
       const minus = el('<button class="s">A−</button>'), plus = el('<button class="s">A+</button>');
       minus.onclick = () => { checkpoint(); it.size = Math.max(0.005, it.size / 1.1); applyItem(selected.node, it); saveSoon(); };
       plus.onclick = () => { checkpoint(); it.size = Math.min(0.2, it.size * 1.1); applyItem(selected.node, it); saveSoon(); };
-      bar.append(bold, minus, plus);
+      const fam = el(`<button class="s" style="font-family:${it.font === 'serif' ? FONT : SERIF}">${it.font === 'serif' ? 'Aa' : 'Аа'}</button>`);
+      fam.title = 'Қаріп: Times / қарапайым';
+      fam.onclick = () => { checkpoint(); it.font = it.font === 'serif' ? 'sans' : 'serif'; applyItem(selected.node, it); saveSoon(); drawExtra(); };
+      bar.append(bold, fam, minus, plus);
     } else if (it.type === 'mark') {
       bar.append(...markBar(it, () => { applyItem(selected.node, it); saveSoon(); drawExtra(); }).childNodes);
     } else {
@@ -1024,6 +1030,7 @@ async function Editor(scr, docId) {
       node.className = node.className.replace(/\b(hl|ul|st)\b/g, '').trim() + ' ' + it.style;
     } else if (it.type === 'text') {
       node.style.fontSize = it.size * W + 'px';
+      node.style.fontFamily = fontOf(it);
       node.style.color = it.color;
       node.style.fontWeight = it.bold ? '700' : '400';
     } else {
@@ -1090,6 +1097,8 @@ async function Editor(scr, docId) {
       // түзетілген мәтінді толық өшірсе — сол жер бос қалады (фонмен жабылған)
       // ештеңе жазылмаса — бұрынғы жазу қайтады («Жазуды өшіру» басылса ғана бос қалады)
       if (!item.text.trim() && !item.erase) { removeItem(item); return; }
+      // танылған мәтін өзгертілмесе — түпнұсқа (скан) өз күйінде қалады
+      if (item.ocr !== undefined && !item.erase && item.text.trim() === item.ocr) { removeItem(item); return; }
     }
     saveSoon();
     drawExtra();
@@ -1301,20 +1310,39 @@ async function Editor(scr, docId) {
     const b = f.box, m = Math.max(1, 0.4 * k);
     const fh = Math.max(f.bandH * 1.1, (f.box.y1 - f.box.y0) * 1.02);
     const g = canvas(1, 1).getContext('2d');
-    g.font = `400 ${fh}px ${FONT}`;
+    g.font = `400 ${fh}px ${SERIF}`;
     const mm = g.measureText('Ҷg');
     const asc = mm.fontBoundingBoxAscent ?? fh * 0.8, desc = mm.fontBoundingBoxDescent ?? fh * 0.2;
     const base = b.y1 - fh * 0.2;
+    // жазуды тану (алғаш рет кітапхана жүктеледі)
+    let text = '';
+    const bz = busy(ocrReady() ? 'Мәтін танылуда…' : 'Мәтін тану құралы жүктелуде (бір рет)…');
+    try {
+      const pad = Math.round(fh * 0.35);
+      const cx0 = Math.max(0, b.x0 - pad), cy0 = Math.max(0, b.y0 - pad);
+      const cw = Math.min(W, b.x1 + pad) - cx0, chh = Math.min(H, b.y1 + pad) - cy0;
+      const sc = Math.max(1, Math.min(4, 48 / Math.max(1, b.y1 - b.y0)));
+      const src = canvas(cw, chh);
+      src.getContext('2d').putImageData(img, -cx0, -cy0, cx0, cy0, cw, chh);
+      const big = canvas(Math.round(cw * sc), Math.round(chh * sc));
+      const bg2 = big.getContext('2d');
+      bg2.imageSmoothingQuality = 'high';
+      bg2.drawImage(src, 0, 0, big.width, big.height);
+      const r = await ocrLine(big);
+      if (r.text && r.conf >= 30) text = r.text;
+    } catch (err) {
+      toast('Мәтінді тану мүмкін болмады: ' + (err?.message || err), 3500);
+    } finally { bz.done(); }
     checkpoint();
     const it = {
-      type: 'text', text: '', x: b.x0 / W, y: (base - ((fh * 1.25 - asc - desc) / 2 + asc)) / H, size: fh / W, color: an.ink, bold: false,
+      type: 'text', text, ocr: text, font: 'serif', x: b.x0 / W, y: (base - ((fh * 1.25 - asc - desc) / 2 + asc)) / H, size: fh / W, color: an.ink, bold: false,
       cover: { x: (b.x0 - m) / W, y: (b.y0 - m) / H, w: (b.x1 - b.x0 + 2 * m) / W, h: (b.y1 - b.y0 + 2 * m) / H, bg: an.bg },
     };
     p.items.push(it);
     const node = await addNode(it);
     select(it, node, true);
     saveSoon();
-    toast('Бұл бет — сурет (скан): жолдың орнына жаңа мәтінді жазыңыз. Жазбасаңыз, бұрынғысы өзгеріссіз қалады.', 4000);
+    toast(text ? 'Мәтін танылды — қажет жерін өзгертіңіз. Қате танылса, түзетіңіз.' : 'Мәтін танылмады — жолдың орнына жаңасын жазыңыз. Жазбасаңыз, бұрынғысы қалады.', 3500);
   }
 
   // ---- бар мәтінді сол жерде түзету ----
@@ -1330,13 +1358,13 @@ async function Editor(scr, docId) {
     const an = analyzeText(img, { x0: run.box.x0 - pad, y0: run.box.y0 - pad, x1: run.box.x1 + pad, y1: run.box.y1 + pad });
     const m = Math.max(1.5, run.fh * 0.06), cb = an.box;
     const g = canvas(1, 1).getContext('2d');
-    g.font = `400 ${run.fh}px ${FONT}`;
+    g.font = `400 ${run.fh}px ${run.serif ? SERIF : FONT}`;
     const mm = g.measureText('Ҷg');
     const asc = mm.fontBoundingBoxAscent ?? run.fh * 0.8, desc = mm.fontBoundingBoxDescent ?? run.fh * 0.2;
     const top = run.base - ((run.fh * 1.25 - asc - desc) / 2 + asc);
     checkpoint();
     const it = {
-      type: 'text', text: run.text, x: run.box.x0 / W, y: top / H, size: run.fh / W, color: an.ink, bold: false,
+      type: 'text', text: run.text, font: run.serif ? 'serif' : 'sans', x: run.box.x0 / W, y: top / H, size: run.fh / W, color: an.ink, bold: false,
       cover: { x: (cb.x0 - m) / W, y: (cb.y0 - m) / H, w: (cb.x1 - cb.x0 + 2 * m) / W, h: (cb.y1 - cb.y0 + 2 * m) / H, bg: an.bg },
     };
     p.items.push(it);
@@ -1537,7 +1565,7 @@ async function renderFinal(p, signs) {
     if (it.type === 'mark') continue;
     if (it.type === 'text') {
       const fs = it.size * W;
-      g.font = `${it.bold ? 700 : 400} ${fs}px ${FONT}`;
+      g.font = `${it.bold ? 700 : 400} ${fs}px ${fontOf(it)}`;
       g.fillStyle = it.color;
       g.textBaseline = 'alphabetic';
       const m = g.measureText('Ҷg');
@@ -1570,7 +1598,7 @@ const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255
 async function textPng(it, dispW, k = 4) {
   const fs = it.size * dispW * k;
   const c0 = canvas(1, 1).getContext('2d');
-  c0.font = `${it.bold ? 700 : 400} ${fs}px ${FONT}`;
+  c0.font = `${it.bold ? 700 : 400} ${fs}px ${fontOf(it)}`;
   const lines = it.text.split('\n');
   const m = c0.measureText('Ҷg');
   const asc = m.fontBoundingBoxAscent ?? fs * 0.8, desc = m.fontBoundingBoxDescent ?? fs * 0.2;
