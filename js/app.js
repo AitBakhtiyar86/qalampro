@@ -2,6 +2,7 @@
 import { detectQuad, defaultQuad, warp, outputSize, applyFilter, orderQuad } from './scan.js';
 import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
+import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib } from './pdfdoc.js';
 
 const MAX_PAGES = 100;
 const app = document.getElementById('app');
@@ -32,6 +33,9 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M7 12h10"/>',
+  file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/>',
+  merge: '<path d="M7 4v6a5 5 0 0 0 5 5h0a5 5 0 0 1 5 5"/><path d="M17 4v6a5 5 0 0 1-5 5"/><path d="M14 18l3 3 3-3"/>',
+  print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 
@@ -179,12 +183,29 @@ async function ingest(blob) {
   return page;
 }
 
-const procKey = (p) => JSON.stringify([p.quad.map((q) => q.map((v) => Math.round(v))), p.filter, p.rotation]);
+const procKey = (p) => p.kind === 'pdf'
+  ? JSON.stringify(['pdf', p.src, p.index, p.rotation])
+  : JSON.stringify([p.quad.map((q) => q.map((v) => Math.round(v))), p.filter, p.rotation]);
 
-/** Бетті дайындау: жиек бойынша кесу, түзеу, сүзгі, бұру. */
+const openPdf = (src) => loadPdf(src, async () => {
+  const f = await Store.getFile(src);
+  if (!f) throw new Error('PDF файлы табылмады');
+  return new Uint8Array(await f.blob.arrayBuffer());
+});
+
+/** Бетті дайындау: сканер беті — жиек бойынша кесу, түзеу, сүзгі, бұру; PDF беті — суретке салу. */
 async function processPage(p) {
   const key = procKey(p);
   if (p.proc && p.procKey === key) return p;
+  if (p.kind === 'pdf') {
+    const pdf = await openPdf(p.src);
+    const out = await renderPdfPage(pdf, p.index, (p.baseRot + p.rotation) % 360, 2000);
+    p.proc = await toBlob(out, 0.9);
+    p.procW = out.width; p.procH = out.height;
+    p.thumb = drawScaled(out, 260).toDataURL('image/jpeg', 0.7);
+    p.procKey = key;
+    return p;
+  }
   const bmp = await bitmap(p.raw);
   const rc = canvas(bmp.width, bmp.height);
   rc.getContext('2d').drawImage(bmp, 0, 0);
@@ -210,6 +231,70 @@ async function processPage(p) {
   return p;
 }
 
+// ---------- PDF ашу ----------
+
+/** Телефоннан PDF таңдату. */
+function pickPdfFiles(multiple = true) {
+  return new Promise((resolve) => {
+    const inp = el(`<input type="file" accept="application/pdf,.pdf" ${multiple ? 'multiple' : ''} hidden>`);
+    document.body.append(inp);
+    inp.onchange = () => { const f = [...inp.files]; inp.remove(); resolve(f); };
+    inp.click();
+  });
+}
+
+/** PDF файлды сақтап, оның беттерін (бет жазбалары) қайтарады. */
+async function importPdf(file, docId) {
+  const id = uid();
+  await Store.putFile({ id, name: file.name, blob: file, created: Date.now() });
+  let pdf;
+  try { pdf = await openPdf(id); }
+  catch (e) {
+    if (e?.name === 'PasswordException') throw new Error('құпиясөзбен қорғалған PDF ашылмайды');
+    throw new Error('PDF ашылмады (файл бүлінген болуы мүмкін)');
+  }
+  const info = await pagesInfo(pdf);
+  return info.map((pi, index) => ({
+    id: uid(), docId, kind: 'pdf', src: id, index, baseRot: pi.rot, w: pi.w, h: pi.h,
+    rotation: 0, items: [], proc: null, procKey: '', thumb: '',
+  }));
+}
+
+const baseName = (n) => n.replace(/\.pdf$/i, '');
+
+/** PDF файлдарды жаңа құжат етіп ашады. Қайтарады: құжаттардың id-лері. */
+async function openPdfFiles(files) {
+  const ids = [];
+  const b = busy('PDF ашылуда…');
+  try {
+    for (const [i, f] of files.entries()) {
+      b.set(`PDF ашылуда… ${i + 1}/${files.length}`);
+      const doc = { id: uid(), name: baseName(f.name), created: Date.now(), pages: [], thumb: '' };
+      const pages = await importPdf(f, doc.id);
+      await enqueue(() => processPage(pages[0]));
+      doc.thumb = pages[0].thumb;
+      for (const p of pages) { await Store.putPage(p); doc.pages.push(p.id); }
+      await Store.putDoc(doc);
+      ids.push(doc.id);
+    }
+  } catch (e) {
+    toast('«' + (files[ids.length]?.name || '') + '»: ' + (e?.message || e), 4500);
+  } finally { b.done(); }
+  return ids;
+}
+
+/** Құжаттың беттерін көшіреді (біріктіру үшін): PDF беттері сол файлға сілтейді, сканер беттерінің суреті көшіріледі. */
+async function clonePages(docId, toDocId) {
+  const d = await Store.getDoc(docId);
+  const out = [];
+  for (const pid of d?.pages || []) {
+    const p = await Store.getPage(pid);
+    if (!p) continue;
+    out.push({ ...p, id: uid(), docId: toDocId, items: JSON.parse(JSON.stringify(p.items || [])) });
+  }
+  return out;
+}
+
 // ---------- басты бет ----------
 
 let installEvt = null;
@@ -217,13 +302,27 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 
 function Home(scr) {
   const s = el(`<div class="screen">
-    <div class="bar"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>Құжат сканері</small></div></div></div>
-    <div class="body"></div>
-    <button class="fab">${icon('scan')}<span>Сканерлеу</span></button>
+    <div class="bar"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>PDF редактор және сканер</small></div></div></div>
+    <div class="body">
+      <div class="tools3">
+        <button data-k="open">${icon('file')}<span>PDF ашу</span></button>
+        <button data-k="scan" class="main">${icon('scan')}<span>Сканерлеу</span></button>
+        <button data-k="merge">${icon('merge')}<span>Біріктіру</span></button>
+      </div>
+      <h3 class="sec">Менің құжаттарым</h3>
+    </div>
   </div>`);
   app.append(s);
   const body = s.querySelector('.body');
-  s.querySelector('.fab').onclick = () => show((x) => Capture(x, newSession()));
+  const refresh = () => { app.replaceChildren(); Home(scr); };
+  s.querySelector('[data-k=scan]').onclick = () => show((x) => Capture(x, newSession()));
+  s.querySelector('[data-k=open]').onclick = async () => {
+    const files = await pickPdfFiles(true);
+    if (!files.length) return;
+    const ids = await openPdfFiles(files);
+    if (ids.length === 1) show((x) => Editor(x, ids[0])); else if (ids.length) refresh();
+  };
+  s.querySelector('[data-k=merge]').onclick = () => show((x) => MergePick(x));
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
   if (!standalone && ios) body.append(el(`<div class="hint">📲 <span>Бағдарлама ретінде орнату: Safari-де «Бөлісу» → «Басты экранға қосу» (На экран «Домой»).</span></div>`));
@@ -234,7 +333,7 @@ function Home(scr) {
   }
   Store.listDocs().then((docs) => {
     if (!docs.length) {
-      body.append(el(`<div class="empty"><img src="icons/icon-192.png" alt=""><b>Әзірге құжат жоқ</b>Қағазды сканерлеу үшін төмендегі «Сканерлеу» батырмасын басыңыз. Бір құжатқа ${MAX_PAGES} бетке дейін түсіруге болады.<br><br>Файлдар тек осы телефонда сақталады.</div>`));
+      body.append(el(`<div class="empty"><b>Әзірге құжат жоқ</b>Телефондағы PDF-ті ашыңыз немесе қағазды камерамен сканерлеңіз (бір құжатқа ${MAX_PAGES} бетке дейін).<br><br>Файлдар тек осы телефонда сақталады, ешқайда жіберілмейді.</div>`));
       return;
     }
     for (const d of docs) {
@@ -242,7 +341,7 @@ function Home(scr) {
         <div class="meta"><b>${esc(d.name)}</b><span>${d.pages.length} бет · ${fmtDate(d.updated)}</span></div>
         <button class="more" aria-label="Әрекеттер">${icon('more')}</button></div>`);
       c.onclick = () => show((x) => Editor(x, d.id));
-      c.querySelector('.more').onclick = (e) => { e.stopPropagation(); docMenu(d, () => { app.replaceChildren(); Home(scr); }); };
+      c.querySelector('.more').onclick = (e) => { e.stopPropagation(); docMenu(d, refresh); };
       body.append(c);
     }
   });
@@ -251,7 +350,7 @@ function Home(scr) {
 async function docMenu(d, refresh) {
   await sheet(d.name, [
     { label: 'Ашу және өзгерту', icon: 'edit', run: () => show((x) => Editor(x, d.id)) },
-    { label: 'PDF етіп телефонға сақтау', icon: 'save', run: () => exportDoc(d.id) },
+    { label: 'PDF етіп сақтау / жіберу / басып шығару', icon: 'save', run: () => exportDoc(d.id) },
     { label: 'Атын өзгерту', icon: 'text', run: async () => {
       const n = await askName('Құжаттың аты', d.name);
       if (n) { const doc = await Store.getDoc(d.id); doc.name = n; await Store.putDoc(doc); refresh(); }
@@ -643,7 +742,7 @@ async function Editor(scr, docId) {
   const drawStrip = () => {
     strip.replaceChildren();
     pages.forEach((p, i) => {
-      const t = el(`<button class="th ${i === cur ? 'on' : ''}" style="background-image:url(${p.thumb})"><span>${i + 1}</span></button>`);
+      const t = el(`<button class="th ${i === cur ? 'on' : ''}" ${p.thumb ? `style="background-image:url(${p.thumb})"` : ''}><span>${i + 1}</span></button>`);
       t.onclick = () => { if (i !== cur) { deselect(); cur = i; scr.cur = i; drawPage(); drawStrip(); } };
       strip.append(t);
     });
@@ -654,7 +753,26 @@ async function Editor(scr, docId) {
     };
     strip.append(add);
     strip.children[cur]?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    fillThumbs();
   };
+  // PDF беттерінің кішкентай суреттері — фонда, бір-бірлеп
+  let thumbJob = false;
+  async function fillThumbs() {
+    if (thumbJob) return;
+    thumbJob = true;
+    for (const [i, p] of pages.entries()) {
+      if (p.thumb || p.kind !== 'pdf' || !s.isConnected) continue;
+      try {
+        const pdf = await openPdf(p.src);
+        const c = await renderPdfPage(pdf, p.index, (p.baseRot + p.rotation) % 360, 200);
+        p.thumb = c.toDataURL('image/jpeg', 0.7);
+        Store.putPage(p);
+        const th = strip.children[i];
+        if (th) th.style.backgroundImage = `url(${p.thumb})`;
+      } catch { /* келесісі */ }
+    }
+    thumbJob = false;
+  }
 
   const setMode = (m) => {
     mode = m;
@@ -838,7 +956,12 @@ async function Editor(scr, docId) {
     const p = page();
     if (!p) { stage.append(el('<div class="empty">Бет жоқ</div>')); return; }
     p.items = p.items.filter((it) => it.type !== 'text' || it.text.trim());   // бос мәтіндерді тастаймыз
-    if (!(p.proc && p.procKey === procKey(p))) { const b = busy('Өңделуде…'); await enqueue(() => processPage(p)); b.done(); Store.putPage(p); }
+    s.querySelector('[data-t=crop]').hidden = p.kind === 'pdf';   // кесу/сүзгі тек сканерленген бетке
+    if (!(p.proc && p.procKey === procKey(p))) {
+      const b = busy('Бет ашылуда…');
+      try { await enqueue(() => processPage(p)); } catch (e) { b.done(); stage.append(el(`<div class="empty">Бет ашылмады: ${esc(e?.message || e)}</div>`)); return; }
+      b.done(); Store.putPage(p); drawStrip();
+    }
     if (pageUrl) URL.revokeObjectURL(pageUrl);
     pageUrl = URL.createObjectURL(p.proc);
     pageEl = el(`<div class="page"><img alt=""></div>`);
@@ -907,6 +1030,21 @@ async function Editor(scr, docId) {
           { label: 'Бетті алға жылжыту', icon: 'up', run: async () => { if (cur > 0) { [pages[cur - 1], pages[cur]] = [pages[cur], pages[cur - 1]]; cur--; await persistOrder(); } } },
           { label: 'Бетті артқа жылжыту', icon: 'down', run: async () => { if (cur < pages.length - 1) { [pages[cur + 1], pages[cur]] = [pages[cur], pages[cur + 1]]; cur++; await persistOrder(); } } },
           { label: 'Бет қосу (сканерлеу)', icon: 'camera', run: () => show((x) => Capture(x, newSession(doc.id))) },
+          { label: 'PDF қосу (соңына біріктіру)', icon: 'merge', run: async () => {
+            const files = await pickPdfFiles(true);
+            if (!files.length) return;
+            const b = busy('PDF қосылуда…');
+            try {
+              for (const f of files) {
+                const add = await importPdf(f, doc.id);
+                if (pages.length + add.length > 2000) { toast('Беттер тым көп'); break; }
+                for (const p of add) { await Store.putPage(p); pages.push(p); }
+              }
+              cur = Math.min(cur + 1, pages.length - 1);
+            } catch (e) { toast(e?.message || String(e), 4000); }
+            b.done();
+            await persistOrder();
+          } },
           { label: 'Бетті жою', icon: 'trash', red: true, run: async () => {
             if (pages.length === 1) { toast('Соңғы бетті жоюға болмайды — құжатты басты беттен жойыңыз'); return; }
             if (!(await confirmBox(`${cur + 1}-бетті жою керек пе?`, '', 'Жою', true))) return;
@@ -1058,24 +1196,90 @@ async function renderFinal(p, signs) {
   return { blob: await toBlob(c, 0.85), w: W, h: H };
 }
 
+/** Мәтін элементін мөлдір PNG етіп салу (PDF-ке қою үшін). k — бір пунктке пиксель. */
+async function textPng(it, dispW, k = 4) {
+  const fs = it.size * dispW * k;
+  const c0 = canvas(1, 1).getContext('2d');
+  c0.font = `${it.bold ? 700 : 400} ${fs}px ${FONT}`;
+  const lines = it.text.split('\n');
+  const m = c0.measureText('Ҷg');
+  const asc = m.fontBoundingBoxAscent ?? fs * 0.8, desc = m.fontBoundingBoxDescent ?? fs * 0.2;
+  const lh = fs * 1.25;
+  const w = Math.max(1, Math.ceil(Math.max(...lines.map((l) => c0.measureText(l).width)) + fs * 0.1));
+  const h = Math.max(1, Math.ceil(lh * lines.length));
+  const c = canvas(w, h);
+  const g = c.getContext('2d');
+  g.font = c0.font; g.fillStyle = it.color; g.textBaseline = 'alphabetic';
+  lines.forEach((line, i) => g.fillText(line, 0, i * lh + (lh - asc - desc) / 2 + asc));
+  return { png: new Uint8Array(await (await toBlob(c, 1, 'image/png')).arrayBuffer()), w: w / k, h: h / k };
+}
+
+/** Құжатты PDF етіп жинайды. PDF беттері түпнұсқа сапасында қалады (мәтіні таңдалады), үстіне қосылғандар қойылады. */
+async function buildPdf(doc, progress) {
+  const { PDFDocument, degrees } = await pdflib();
+  const out = await PDFDocument.create();
+  out.setTitle(doc.name);
+  out.setProducer('QalamPRO');
+  out.setCreator('QalamPRO');
+  const srcs = new Map();
+  const signs = await Store.listSigns();
+  const signImg = new Map();
+  for (const [i, id] of doc.pages.entries()) {
+    progress(i);
+    const p = await Store.getPage(id);
+    if (!p) continue;
+    if (p.kind !== 'pdf') {
+      const f = await enqueue(() => renderFinal(p, signs));
+      const img = await out.embedJpg(new Uint8Array(await f.blob.arrayBuffer()));
+      const [pw, ph] = pageSizeFor(f.w, f.h);
+      const pg = out.addPage([pw, ph]);
+      const k = Math.min(pw / f.w, ph / f.h);
+      pg.drawImage(img, { x: (pw - f.w * k) / 2, y: (ph - f.h * k) / 2, width: f.w * k, height: f.h * k });
+      continue;
+    }
+    let src = srcs.get(p.src);
+    if (!src) {
+      const file = await Store.getFile(p.src);
+      src = await PDFDocument.load(new Uint8Array(await file.blob.arrayBuffer()), { ignoreEncryption: true });
+      srcs.set(p.src, src);
+    }
+    const [pg] = await out.copyPages(src, [p.index]);
+    const R = (p.baseRot + p.rotation) % 360;
+    pg.setRotation(degrees(R));
+    out.addPage(pg);
+    if (!p.items?.length) continue;
+    const box = pg.getCropBox();
+    const w = box.width, h = box.height;
+    const dW = R % 180 ? h : w, dH = R % 180 ? w : h;
+    for (const it of p.items) {
+      let img, iw, ih;
+      if (it.type === 'text') {
+        if (!it.text.trim()) continue;
+        const t = await textPng(it, dW);
+        img = await out.embedPng(t.png); iw = t.w; ih = t.h;
+      } else {
+        const sg = signs.find((x) => x.id === it.sign);
+        if (!sg) continue;
+        if (!signImg.has(sg.id)) signImg.set(sg.id, await out.embedPng(new Uint8Array(await sg.png.arrayBuffer())));
+        img = signImg.get(sg.id);
+        iw = it.w * dW; ih = iw * img.height / img.width;
+      }
+      const dx = it.x * dW, dy = it.y * dH;
+      const [x, y] = displayToPdf(R, w, h, dx, dy + ih);   // суреттің төменгі сол бұрышы
+      pg.drawImage(img, { x: box.x + x, y: box.y + y, width: iw, height: ih, rotate: degrees(R) });
+    }
+  }
+  return out.save();
+}
+
 async function exportDoc(docId) {
   const doc = await Store.getDoc(docId);
   if (!doc) return;
   const b = busy('PDF дайындалуда…');
   let file;
   try {
-    const signs = await Store.listSigns();
-    const out = [];
-    for (const [i, id] of doc.pages.entries()) {
-      b.set(`PDF дайындалуда… ${i + 1}/${doc.pages.length}`);
-      const p = await Store.getPage(id);
-      if (!p) continue;
-      const f = await enqueue(() => renderFinal(p, signs));
-      const [pw, ph] = pageSizeFor(f.w, f.h);
-      out.push({ jpeg: new Uint8Array(await f.blob.arrayBuffer()), pageW: pw, pageH: ph });
-    }
-    const pdf = makePdf(out, doc.name);
-    file = new File([pdf], safeFile(doc.name), { type: 'application/pdf' });
+    const bytes = await buildPdf(doc, (i) => b.set(`PDF дайындалуда… ${i + 1}/${doc.pages.length}`));
+    file = new File([bytes], safeFile(doc.name), { type: 'application/pdf' });
   } catch (e) {
     b.done();
     toast('PDF жасалмады: ' + (e?.message || e), 4000);
@@ -1092,7 +1296,67 @@ async function exportDoc(docId) {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(u), 60000);
   } });
-  await sheet('PDF дайын', items, `«${file.name}» — ${doc.pages.length} бет, ${mb} МБ. iPhone-да «Файлдарға сақтау» (Сохранить в «Файлы») таңдаңыз, Android-та — «Файлдар» немесе керек бағдарлама.`);
+  items.push({ label: 'Басып шығару', icon: 'print', run: () => {
+    const u = URL.createObjectURL(file);
+    const w = window.open(u, '_blank');
+    if (!w) toast('Басып шығару үшін «Телефонға сақтау / жіберу» → «Напечатать» таңдаңыз', 4000);
+    setTimeout(() => URL.revokeObjectURL(u), 300000);
+  } });
+  await sheet('PDF дайын', items, `«${file.name}» — ${doc.pages.length} бет, ${mb} МБ. iPhone-да «Сохранить в Файлы», Android-та «Файлдар» немесе керек бағдарламаны таңдаңыз. Басып шығару: ашылған PDF-те «Бөлісу» → «Напечатать».`);
+}
+
+// ---------- біріктіру ----------
+
+function MergePick(scr) {
+  const s = el(`<div class="screen">
+    <div class="bar"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><h1>Біріктіру</h1></div>
+    <div class="body"><p class="note">Біріктіретін құжаттарды ретімен басыңыз (1, 2, 3 …). Телефондағы PDF-терді де қосуға болады.</p>
+      <button class="addpdf">${icon('file')}<span>Телефоннан PDF қосу</span></button><div class="list"></div></div>
+    <div class="dock"><button class="go" disabled>${icon('merge')}<span>Біріктіру</span></button></div>
+  </div>`);
+  app.append(s);
+  scr.order ??= [];
+  const list = s.querySelector('.list'), go = s.querySelector('.go');
+  s.querySelector('.bk').onclick = () => back();
+  const draw = async () => {
+    const docs = await Store.listDocs();
+    scr.order = scr.order.filter((id) => docs.some((d) => d.id === id));
+    list.replaceChildren();
+    if (!docs.length) list.append(el('<div class="empty">Әзірге құжат жоқ — жоғарыдағы батырмамен PDF қосыңыз.</div>'));
+    for (const d of docs) {
+      const n = scr.order.indexOf(d.id) + 1;
+      const c = el(`<div class="doc ${n ? 'chosen' : ''}">${d.thumb ? `<img src="${d.thumb}" alt="">` : '<div class="ph"></div>'}
+        <div class="meta"><b>${esc(d.name)}</b><span>${d.pages.length} бет</span></div><div class="num">${n || ''}</div></div>`);
+      c.onclick = () => { if (n) scr.order.splice(n - 1, 1); else scr.order.push(d.id); draw(); };
+      list.append(c);
+    }
+    go.disabled = scr.order.length < 2;
+    go.querySelector('span').textContent = scr.order.length >= 2 ? `Біріктіру (${scr.order.length})` : 'Кемінде 2 құжат таңдаңыз';
+  };
+  draw();
+  s.querySelector('.addpdf').onclick = async () => {
+    const files = await pickPdfFiles(true);
+    if (!files.length) return;
+    const ids = await openPdfFiles(files);
+    scr.order.push(...ids);
+    draw();
+  };
+  go.onclick = async () => {
+    const docs = await Promise.all(scr.order.map((id) => Store.getDoc(id)));
+    const name = await askName('Біріккен құжаттың аты', docs.map((d) => d.name).join(' + ').slice(0, 80), 'Біріктіру');
+    if (!name) return;
+    const b = busy('Біріктірілуде…');
+    const doc = { id: uid(), name, created: Date.now(), pages: [], thumb: '' };
+    try {
+      for (const d of docs) for (const p of await clonePages(d.id, doc.id)) { await Store.putPage(p); doc.pages.push(p.id); }
+      doc.thumb = docs[0].thumb;
+      await Store.putDoc(doc);
+    } catch (e) { b.done(); toast('Біріктірілмеді: ' + (e?.message || e), 4000); return; }
+    b.done();
+    scr.order = [];
+    toast(`Біріктірілді: ${doc.pages.length} бет. Бастапқы құжаттар өзгерген жоқ.`, 3500);
+    unwind(1, () => { show((x) => Editor(x, doc.id)); return 'shown'; });
+  };
 }
 
 // ---------- іске қосу ----------
@@ -1104,4 +1368,4 @@ history.replaceState({ d: 0 }, '');
 show(Home, { replace: true });
 
 // тексеруге арналған (браузерде консольден шақыруға болады)
-window.__qalam = { ingest, processPage, exportDoc, Store, renderFinal, makePdf, pageSizeFor, show, Review, Editor, Capture, newSession, enqueue };
+window.__qalam = { buildPdf, openPdfFiles, importPdf, MergePick, ingest, processPage, exportDoc, Store, renderFinal, makePdf, pageSizeFor, show, Review, Editor, Capture, newSession, enqueue };

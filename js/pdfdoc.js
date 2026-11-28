@@ -1,0 +1,72 @@
+// Бар PDF файлдарды ашу (pdf.js) және өзгертілген құжатты PDF етіп жинау (pdf-lib).
+// Кітапханалар тек керек кезде жүктеледі — бағдарлама тез ашылады.
+
+let pdfjsP = null, pdflibP = null;
+const base = new URL('../vendor/', import.meta.url).href;
+
+function pdfjs() {
+  pdfjsP ??= import('../vendor/pdfjs/pdf.min.mjs').then((m) => {
+    m.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
+    return m;
+  });
+  return pdfjsP;
+}
+export function pdflib() {
+  pdflibP ??= import('../vendor/pdf-lib/pdf-lib.esm.min.js');
+  return pdflibP;
+}
+
+const open = new Map();   // файл id → pdf.js құжаты
+
+/** PDF-ті ашады. bytes — Uint8Array (көшірмесі беріледі, өйткені pdf.js оны worker-ге береді). */
+export async function loadPdf(id, getBytes) {
+  if (open.has(id)) return open.get(id);
+  const p = (async () => {
+    const lib = await pdfjs();
+    const bytes = await getBytes();
+    return lib.getDocument({
+      data: bytes.slice(), cMapUrl: base + 'pdfjs/cmaps/', cMapPacked: true,
+      standardFontDataUrl: base + 'pdfjs/standard_fonts/', isEvalSupported: false,
+    }).promise;
+  })();
+  open.set(id, p);
+  p.catch(() => open.delete(id));
+  return p;
+}
+
+/** Әр беттің өлшемі (пункттармен, бұрылмаған) және өз бұрылысы. */
+export async function pagesInfo(pdf) {
+  const out = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i);
+    const [x0, y0, x1, y1] = pg.view;
+    out.push({ w: x1 - x0, h: y1 - y0, rot: pg.rotate || 0 });
+    pg.cleanup();
+  }
+  return out;
+}
+
+/** Бетті суретке салады: ұзын жағы maxSide пиксель. rotation — толық бұрылыс (беттің өзінікі + пайдаланушынікі). */
+export async function renderPdfPage(pdf, index, rotation, maxSide) {
+  const pg = await pdf.getPage(index + 1);
+  const v1 = pg.getViewport({ scale: 1, rotation });
+  const scale = maxSide / Math.max(v1.width, v1.height);
+  const vp = pg.getViewport({ scale, rotation });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: g, viewport: vp }).promise;
+  pg.cleanup();
+  return c;
+}
+
+/** Көрсетілген беттегі нүктені (жоғарғы сол жақтан, пунктпен) PDF координатасына айналдырады. */
+export function displayToPdf(R, w, h, dx, dy) {
+  switch (R) {
+    case 90: return [dy, dx];
+    case 180: return [w - dx, dy];
+    case 270: return [w - dy, h - dx];
+    default: return [dx, h - dy];
+  }
+}

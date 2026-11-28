@@ -165,3 +165,21 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .busy { position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,.55); display: grid; place-items: center; }
 .busy div { background: #fff; padding: 22px 26px; border-radius: 18px; display: flex; gap: 14px; align-items: center; font-weight: 700; max-width: 80%; }
 .toast { position: fixed; left: 50%; bottom: calc(100px + var(--sb)); transform: translateX(-50%); background: #0F172A; color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 90; max-width: 90%; text-align: center; }
+
+/* басты бет: құралдар */
+.tools3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+.tools3 button { background: #fff; border-radius: 18px; padding: 16px 6px 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: var(--navy); box-shadow: 0 1px 3px rgba(15,23,42,.08); }
+.tools3 button svg.i { width: 30px; height: 30px; color: var(--blue); }
+.tools3 button.main { background: linear-gradient(135deg, var(--blue), var(--cyan)); color: #fff; box-shadow: 0 6px 18px rgba(30,111,217,.35); }
+.tools3 button.main svg.i { color: #fff; }
+.tools3 button:active { transform: scale(.97); }
+.sec { font-size: 15px; color: var(--muted); font-weight: 700; margin: 4px 4px 10px; }
+.note { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 0 2px 12px; }
+.addpdf { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px; border-radius: 14px; border: 2px dashed #94A3B8; color: var(--navy); font-weight: 700; margin-bottom: 14px; }
+.doc .num { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; color: #fff; flex: none; }
+.doc.chosen { box-shadow: 0 0 0 2px var(--cyan); }
+.doc.chosen .num { background: var(--cyan); border-color: var(--cyan); }
+.dock .go { flex-direction: row; gap: 10px; font-size: 16px; padding: 12px 20px; background: var(--blue); color: #fff; width: 100%; justify-content: center; }
+.dock .go:disabled { background: #CBD5E1; opacity: 1; }
+.strip .th { color: var(--muted); }
+.dock button[hidden] { display: none; }

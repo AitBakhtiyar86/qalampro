@@ -1,6 +1,6 @@
 // Құжаттарды телефонның өзінде сақтау (IndexedDB). Ештеңе интернетке жіберілмейді.
 
-const DB = 'qalampro', VER = 1;
+const DB = 'qalampro', VER = 2;
 let dbp = null;
 
 function db() {
@@ -11,6 +11,9 @@ function db() {
       const d = r.result;
       if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('pages')) d.createObjectStore('pages', { keyPath: 'id' }).createIndex('doc', 'docId');
+      const ps = r.transaction.objectStore('pages');
+      if (!ps.indexNames.contains('src')) ps.createIndex('src', 'src');
+      if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });   // ашылған PDF файлдар
       if (!d.objectStoreNames.contains('signs')) d.createObjectStore('signs', { keyPath: 'id' });
     };
     r.onsuccess = () => res(r.result);
@@ -46,9 +49,18 @@ export const Store = {
   async deleteDoc(id) {
     const doc = await this.getDoc(id);
     if (!doc) return;
+    const srcs = new Set();
+    for (const pid of doc.pages) { const pg = await this.getPage(pid); if (pg?.src) srcs.add(pg.src); }
     await tx('pages', 'readwrite', (s) => { for (const p of doc.pages) s.delete(p); });
     await tx('docs', 'readwrite', (s) => { s.delete(id); });
+    // басқа құжатта қолданылмайтын PDF файлды да өшіреміз
+    for (const src of srcs) {
+      const n = await tx('pages', 'readonly', (s) => req(s.index('src').count(src)));
+      if (!n) await tx('files', 'readwrite', (s) => { s.delete(src); });
+    }
   },
+  putFile: (f) => tx('files', 'readwrite', (s) => { s.put(f); }),
+  getFile: (id) => tx('files', 'readonly', (s) => req(s.get(id))),
   listSigns: () => tx('signs', 'readonly', (s) => req(s.getAll())).then((a) => a.sort((x, y) => y.created - x.created)),
   putSign: (sg) => tx('signs', 'readwrite', (s) => { s.put(sg); }),
   deleteSign: (id) => tx('signs', 'readwrite', (s) => { s.delete(id); }),
