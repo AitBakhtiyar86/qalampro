@@ -226,3 +226,55 @@ export function textLinesIn(runs, r) {
   }
   return linesOut;
 }
+
+/**
+ * Суреттегі (скан) жазуды нүкте бойынша табады: сол жолдағы, арасы алшақ емес жазу (сөз/ұяшық).
+ * k — бір пунктке пиксель. Қайтарады: {box:{x0,y0,x1,y1}, bandH} немесе null.
+ */
+export function inkRunAt(img, px, py, k) {
+  const W = img.width, H = img.height, d = img.data;
+  px = Math.round(px); py = Math.round(py);
+  // қағаздың ақтығы: айналадағы ашық пиксельдер
+  const R = Math.round(60 * k);
+  const hist = new Uint32Array(64);
+  let n = 0;
+  for (let y = Math.max(0, py - R); y < Math.min(H, py + R); y += 2) for (let x = Math.max(0, px - R); x < Math.min(W, px + R); x += 2) { hist[gray(d, (y * W + x) * 4) >> 2]++; n++; }
+  let acc = 0, white = 255;
+  for (let i = 63; i >= 0; i--) { acc += hist[i]; if (acc >= n * 0.3) { white = i * 4 + 2; break; } }
+  const thr = Math.min(white * 0.72, white - 45);
+  const ink = (x, y) => x >= 0 && y >= 0 && x < W && y < H && gray(d, (y * W + x) * 4) < thr;
+  // жолдың биіктігі: басылған жердің маңындағы көлденең жолақ
+  const hw = Math.round(25 * k), maxH = Math.round(36 * k);
+  const rowInk = (y) => { let c = 0; for (let x = px - hw; x <= px + hw; x++) if (ink(x, y)) c++; return c; };
+  let cy = -1;
+  for (let dy = 0; dy <= Math.round(7 * k) && cy < 0; dy++) { if (rowInk(py + dy)) cy = py + dy; else if (rowInk(py - dy)) cy = py - dy; }
+  if (cy < 0) return null;
+  // жолдың «өзегі» (әріптердің негізгі бөлігі), сосын жоғары/төмен шығыңқы бөліктері — көрші жолға өтпей
+  let peak = 0;
+  for (let y = cy - maxH; y <= cy + maxH; y++) peak = Math.max(peak, rowInk(y));
+  const coreT = Math.max(1, peak * 0.25);
+  let c0 = cy, c1 = cy;
+  while (c0 > 0 && cy - c0 < maxH && rowInk(c0 - 1) >= coreT) c0--;
+  while (c1 < H - 1 && c1 - cy < maxH && rowInk(c1 + 1) >= coreT) c1++;
+  const coreH = c1 - c0 + 1;
+  let y0 = c0, y1 = c1;
+  while (y0 > 0 && c0 - y0 < coreH * 0.8 && rowInk(y0 - 1) > 0) y0--;
+  while (y1 < H - 1 && y1 - c1 < coreH * 0.8 && rowInk(y1 + 1) > 0) y1++;
+  const bandH = y1 - y0 + 1;
+  if (bandH < 3 * k || bandH > maxH) return null;
+  // көлденең: сөздер арасы жолдың биіктігінен аз болса, бір «ұяшық»; тік сызыққа дейін
+  const colInk = (x) => { let c = 0; for (let y = y0; y <= y1; y++) if (ink(x, y)) c++; return c; };
+  const isRule = (x) => colInk(x) >= bandH * 0.95 && ink(x, y0 - Math.round(2 * k)) && ink(x, y1 + Math.round(2 * k));
+  const maxGap = Math.round(bandH * 0.9);
+  let x0 = px, x1 = px, g = 0;
+  for (let x = px; x > 0 && px - x < W * 0.9; x--) { if (isRule(x)) break; if (colInk(x)) { x0 = x; g = 0; } else if (++g > maxGap) break; }
+  g = 0;
+  for (let x = px; x < W - 1 && x - px < W * 0.9; x++) { if (isRule(x)) break; if (colInk(x)) { x1 = x; g = 0; } else if (++g > maxGap) break; }
+  if (x1 - x0 < 2) return null;
+  // бүкіл жол ені бойынша жоғары/төмен шығыңқы әріптерді (р, у, й…) қамту
+  const rowAll = (y) => { for (let x = x0; x <= x1; x++) if (ink(x, y)) return true; return false; };
+  let Y0 = y0, Y1 = y1;
+  while (Y0 > 0 && c0 - Y0 < coreH * 0.8 && rowAll(Y0 - 1)) Y0--;
+  while (Y1 < H - 1 && Y1 - c1 < coreH * 0.8 && rowAll(Y1 + 1)) Y1++;
+  return { box: { x0, y0: Y0, x1: x1 + 1, y1: Y1 + 1 }, bandH };
+}

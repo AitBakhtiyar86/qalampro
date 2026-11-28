@@ -1,9 +1,9 @@
 // QalamPRO — телефонға арналған құжат сканері: камерамен түсіру, PDF етіп сақтау, мәтін қосу, қол қою.
-import { detectQuad, defaultQuad, warp, outputSize, applyFilter, orderQuad } from './scan.js';
+import { detectQuad, defaultQuad, warp, outputSize, applyFilter, orderQuad, detectOrientation, refineOn, sharpness } from './scan.js';
 import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
 import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
-import { planCut, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn } from './edit.js';
+import { planCut, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
 
 const MAX_PAGES = 100;
 const app = document.getElementById('app');
@@ -177,17 +177,26 @@ let queue = Promise.resolve();
 const enqueue = (fn) => (queue = queue.then(fn, fn));
 
 /** Түсірілген суреттен жаңа бет: кішірейтілген түпнұсқа + табылған жиек. */
-async function ingest(blob) {
+async function ingest(blob, hint = null) {
   const bmp = await bitmap(blob);
   const raw = drawScaled(bmp, 2400);
   bmp.close?.();
   const small = drawScaled(raw, 420);
   const sd = small.getContext('2d').getImageData(0, 0, small.width, small.height);
-  const det = detectQuad(sd);
-  const k = raw.width / small.width;
+  let det = detectQuad(sd);
+  // суретте табылмаса — тірі кадрда тұрақты табылған жиекті аламыз (үлеспен)
+  if (!det.ok && hint && Math.abs(raw.width / raw.height - hint.aspect) < 0.03) det = { ok: true, quad: hint.map(([x, y]) => [x * small.width, y * small.height]) };
+  let quad = det.quad.map(([x, y]) => [x * raw.width / small.width, y * raw.height / small.height]);
+  if (det.ok) {
+    // бұрыштарды үлкенірек кескінде нақтылау
+    const mid = drawScaled(raw, 1100);
+    const km = mid.width / raw.width;
+    quad = refineOn(mid.getContext('2d').getImageData(0, 0, mid.width, mid.height), quad.map(([x, y]) => [x * km, y * km]))
+      .map(([x, y]) => [x / km, y / km]);
+  }
   const page = {
-    id: uid(), raw: await toBlob(raw, 0.9), rawW: raw.width, rawH: raw.height,
-    quad: det.quad.map(([x, y]) => [x * k, y * k]), auto: det.ok,
+    id: uid(), raw: await toBlob(raw, 0.92), rawW: raw.width, rawH: raw.height,
+    quad, auto: det.ok, autoRot: false,
     filter: 'color', rotation: 0, items: [], proc: null, procKey: '', thumb: '',
   };
   return page;
@@ -225,6 +234,12 @@ async function processPage(p) {
   const src = rc.getContext('2d').getImageData(0, 0, rc.width, rc.height);
   const [w, h] = outputSize(p.quad, 2200);
   const img = applyFilter(warp(src, p.quad, w, h, mkData), p.filter);
+  // бірінші рет: жазу бүйірімен тұрса, бетті өзі бұрады
+  if (p.autoRot === false) {
+    p.autoRot = true;
+    const r = detectOrientation(img);
+    if (r) p.rotation = (p.rotation + r) % 360;
+  }
   const wc = canvas(w, h);
   wc.getContext('2d').putImageData(img, 0, 0);
   const rot = ((p.rotation % 360) + 360) % 360;
@@ -240,7 +255,7 @@ async function processPage(p) {
   p.proc = await toBlob(out, 0.88);
   p.procW = out.width; p.procH = out.height;
   p.thumb = drawScaled(out, 260).toDataURL('image/jpeg', 0.7);
-  p.procKey = key;
+  p.procKey = procKey(p);
   return p;
 }
 
@@ -384,7 +399,7 @@ function Capture(scr, session) {
   const live = window.isSecureContext && navigator.mediaDevices?.getUserMedia;
   const s = el(`<div class="screen cam">
     <div class="view">
-      <div class="top"><button class="ib close" aria-label="Жабу">${icon('x')}</button><div class="t">Сканерлеу</div><button class="ib torch" aria-label="Жарық" hidden>${icon('flash')}</button></div>
+      <div class="top"><button class="ib close" aria-label="Жабу">${icon('x')}</button><div class="t">Сканерлеу</div><button class="ib torch" aria-label="Жарық" hidden>${icon('flash')}</button><label class="ib hq" aria-label="Телефонның өз камерасы (ең сапалы)" hidden>${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden></label></div>
     </div>
     <div class="bot">
       <label class="side gal">${icon('image')}<span>Галерея</span><input type="file" accept="image/*" multiple hidden></label>
@@ -421,9 +436,9 @@ function Capture(scr, session) {
     noteTimer = setTimeout(() => note.classList.remove('ok'), 1800);
   };
 
-  const add = async (blob) => {
+  const add = async (blob, hint = null) => {
     if (session.pages.length >= MAX_PAGES) { toast(`Бір құжатқа ${MAX_PAGES} беттен артық болмайды`); return; }
-    const p = await enqueue(() => ingest(blob));
+    const p = await enqueue(() => ingest(blob, hint));
     session.pages.push(p);
     refresh();
     said(session.pages.length);
@@ -483,6 +498,16 @@ function Capture(scr, session) {
   view.prepend(video, ov);
   view.append(flash, msg);
   note = msg;
+  // телефонның өз камерасы — ең анық сурет (автофокус, толық ажыратымдылық)
+  const hq = s.querySelector('.hq');
+  hq.hidden = false;
+  hq.querySelector('input').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    const b = busy('Өңделуде…');
+    for (const f of files) await add(f);
+    b.done();
+  };
 
   navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
     .then((st) => {
@@ -493,6 +518,7 @@ function Capture(scr, session) {
       view.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); });
       track = st.getVideoTracks()[0];
       const caps = track.getCapabilities?.() || {};
+      if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       if (caps.torch) {
         const tb = s.querySelector('.torch');
         tb.hidden = false;
@@ -502,17 +528,32 @@ function Capture(scr, session) {
     })
     .catch((e) => fallback(e?.name === 'NotAllowedError' ? 'Камераға рұқсат берілмеді. Телефонның баптауларынан рұқсат беріңіз немесе төмендегі батырманы басыңыз.' : 'Камера ашылмады.'));
 
-  // тірі кадрда қағаздың жиегін көрсету
-  const small = canvas(320, 240);
+  // тірі кадрда қағаздың жиегін көрсету: бірнеше кадр бойы тегістеледі (рамка дірілдемейді)
+  const small = canvas(360, 270);
+  let smooth = null, hits = 0, miss = 0, stable = 0;
   const loop = () => {
     timer = setTimeout(() => {
       if (!video.videoWidth || video.paused || video.readyState < 2) { loop(); return; }
       const vw = video.videoWidth, vh = video.videoHeight;
-      const k = 320 / Math.max(vw, vh);
+      const k = 360 / Math.max(vw, vh);
       small.width = Math.round(vw * k); small.height = Math.round(vh * k);
       const sc = small.getContext('2d', { willReadFrequently: true });
       sc.drawImage(video, 0, 0, small.width, small.height);
       const det = detectQuad(sc.getImageData(0, 0, small.width, small.height));
+      const span = Math.max(small.width, small.height);
+      if (det.ok) {
+        hits++; miss = 0;
+        const move = smooth ? Math.max(...det.quad.map((q, i) => Math.hypot(q[0] - smooth[i][0], q[1] - smooth[i][1]))) : Infinity;
+        if (!smooth || move > span * 0.12) { smooth = det.quad.map((q) => q.slice()); stable = 0; }
+        else {
+          // аз қозғалыс — тегістеу (кішкене діріл байқалмайды), көп қозғалыс — тезірек ілесу
+          const a = move < span * 0.015 ? 0.25 : 0.55;
+          smooth = smooth.map((q, i) => [q[0] + (det.quad[i][0] - q[0]) * a, q[1] + (det.quad[i][1] - q[1]) * a]);
+          stable = move < span * 0.02 ? stable + 1 : 0;
+        }
+      } else if (++miss > 4) { smooth = null; hits = 0; stable = 0; }
+      const show = smooth && hits >= 2;
+      liveQuad = show ? Object.assign(smooth.map(([x, y]) => [x / small.width, y / small.height]), { aspect: vw / vh }) : null;
       const r = view.getBoundingClientRect();
       ov.width = r.width * devicePixelRatio; ov.height = r.height * devicePixelRatio;
       const c = ov.getContext('2d');
@@ -520,34 +561,51 @@ function Capture(scr, session) {
       // object-fit: cover сәйкестігі
       const cover = Math.max(r.width / small.width, r.height / small.height);
       const ox = (r.width - small.width * cover) / 2, oy = (r.height - small.height * cover) / 2;
+      const n = session.pages.length;
       if (msg.classList.contains('ok')) { /* «бет қосылды» жазуы әлі көрінеді */ }
-      else if (det.ok) msg.textContent = session.pages.length ? `Қағаз табылды — ${session.pages.length + 1}-бетті түсіріңіз` : 'Қағаз табылды — түсіріңіз';
-      else msg.textContent = session.pages.length ? `${session.pages.length + 1}-бетті кадрға сыйғызыңыз` : 'Қағазды кадрға толық сыйғызыңыз';
-      if (det.ok) {
+      else if (show) msg.textContent = stable >= 3 ? (n ? `Дайын — ${n + 1}-бетті түсіріңіз` : 'Дайын — түсіріңіз') : 'Қағаз табылды — телефонды қозғалтпаңыз';
+      else msg.textContent = n ? `${n + 1}-бетті кадрға толық сыйғызыңыз` : 'Қағазды кадрға толық сыйғызыңыз';
+      if (show) {
         c.beginPath();
-        det.quad.forEach(([x, y], i) => { const px = (ox + x * cover) * devicePixelRatio, py = (oy + y * cover) * devicePixelRatio; i ? c.lineTo(px, py) : c.moveTo(px, py); });
+        smooth.forEach(([x, y], i) => { const px = (ox + x * cover) * devicePixelRatio, py = (oy + y * cover) * devicePixelRatio; i ? c.lineTo(px, py) : c.moveTo(px, py); });
         c.closePath();
-        c.fillStyle = 'rgba(14,165,233,.18)'; c.fill();
-        c.lineWidth = 3 * devicePixelRatio; c.strokeStyle = '#0EA5E9'; c.stroke();
+        const good = stable >= 3;
+        c.fillStyle = good ? 'rgba(34,197,94,.18)' : 'rgba(14,165,233,.15)'; c.fill();
+        c.lineWidth = 3 * devicePixelRatio; c.strokeStyle = good ? '#22C55E' : '#0EA5E9'; c.stroke();
       }
       loop();
-    }, 280);
+    }, 120);
+  };
+  let liveQuad = null;
+
+  // бірнеше кадрдың ең анығын алу (қол дірілдесе де бұлыңғыр болмайды)
+  const grabSharpest = async () => {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const probe = canvas(Math.round(vw * 480 / Math.max(vw, vh)), Math.round(vh * 480 / Math.max(vw, vh)));
+    const pc = probe.getContext('2d', { willReadFrequently: true });
+    let best = null, bestS = -1;
+    for (let i = 0; i < 4; i++) {
+      if (i) await sleep(90);
+      const f = canvas(vw, vh);
+      f.getContext('2d').drawImage(video, 0, 0);
+      pc.drawImage(f, 0, 0, probe.width, probe.height);
+      const sh = sharpness(pc.getImageData(0, 0, probe.width, probe.height));
+      if (sh > bestS) { bestS = sh; best = f; }
+    }
+    return toBlob(best, 0.95);
   };
 
   s.querySelector('.shut').onclick = async () => {
     if (!video.videoWidth) return;
     if (session.pages.length >= MAX_PAGES) { toast(`Бір құжатқа ${MAX_PAGES} беттен артық болмайды`); return; }
+    const hint = liveQuad;
     flash.style.transition = 'none'; flash.style.opacity = '0.9';
     requestAnimationFrame(() => { flash.style.transition = 'opacity .3s'; flash.style.opacity = '0'; });
     navigator.vibrate?.(30);
     let blob = null;
     try { if ('ImageCapture' in window) blob = await new ImageCapture(track).takePhoto(); } catch { blob = null; }
-    if (!blob) {
-      const c = canvas(video.videoWidth, video.videoHeight);
-      c.getContext('2d').drawImage(video, 0, 0);
-      blob = await toBlob(c, 0.92);
-    }
-    add(blob);
+    if (!blob) blob = await grabSharpest();
+    add(blob, hint);
   };
 
   scr.leave = () => { clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()); };
@@ -1221,19 +1279,41 @@ async function Editor(scr, docId) {
     saveSoon();
   }
 
+  // ---- скан (сурет) бетіндегі жазуды түзету: жазуды фонмен жауып, үстінен жаңасын жазу ----
+  async function editInk(p, img, tx, ty) {
+    const W = img.width, H = img.height;
+    const k = W / ptSize(p)[0];
+    const f = inkRunAt(img, tx, ty, k);
+    if (!f) { toast('Бұл жерде жазу табылмады — жазудың дәл үстін басыңыз'); return; }
+    const an = analyzeText(img, { x0: f.box.x0 - 2 * k, y0: f.box.y0 - 2 * k, x1: f.box.x1 + 2 * k, y1: f.box.y1 + 2 * k });
+    const b = f.box, m = Math.max(1, 0.4 * k);
+    const fh = Math.max(f.bandH * 1.1, (f.box.y1 - f.box.y0) * 1.02);
+    const g = canvas(1, 1).getContext('2d');
+    g.font = `400 ${fh}px ${FONT}`;
+    const mm = g.measureText('Ҷg');
+    const asc = mm.fontBoundingBoxAscent ?? fh * 0.8, desc = mm.fontBoundingBoxDescent ?? fh * 0.2;
+    const base = b.y1 - fh * 0.2;
+    checkpoint();
+    const it = {
+      type: 'text', text: '', x: b.x0 / W, y: (base - ((fh * 1.25 - asc - desc) / 2 + asc)) / H, size: fh / W, color: an.ink, bold: false,
+      cover: { x: (b.x0 - m) / W, y: (b.y0 - m) / H, w: (b.x1 - b.x0 + 2 * m) / W, h: (b.y1 - b.y0 + 2 * m) / H, bg: an.bg },
+    };
+    p.items.push(it);
+    const node = await addNode(it);
+    select(it, node, true);
+    saveSoon();
+    toast('Бұл бет — сурет (скан): ескі жазу жабылды, жаңасын жазыңыз', 3000);
+  }
+
   // ---- бар мәтінді сол жерде түзету ----
   async function editAt(e) {
     const p = page();
-    if (p.kind !== 'pdf') {
-      toast('Сканерленген (суретке түсірілген) бетте мәтінді түзету мүмкін емес — «Мәтін» арқылы үстінен жазыңыз', 4000);
-      return;
-    }
     const r = pageEl.getBoundingClientRect();
     const img = await raster(p);
     const W = img.width, H = img.height;
-    const runs = await textRuns(p);
-    const run = textRunAt(runs, (e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
-    if (!run) { toast('Бұл жерде өзгертетін мәтін табылмады (сурет болуы мүмкін)'); return; }
+    const tx = (e.clientX - r.left) / r.width * W, ty = (e.clientY - r.top) / r.height * H;
+    const run = textRunAt(await textRuns(p), tx, ty);
+    if (!run) { await editInk(p, img, tx, ty); return; }
     const pad = run.fh * 0.15;
     const an = analyzeText(img, { x0: run.box.x0 - pad, y0: run.box.y0 - pad, x1: run.box.x1 + pad, y1: run.box.y1 + pad });
     const m = Math.max(1.5, run.fh * 0.06), cb = an.box;

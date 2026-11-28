@@ -125,11 +125,18 @@ export function detectQuad(imageData) {
   for (let i = 0; i < g.length; i++) { sum += g[i]; sq += g[i] * g[i]; }
   const mean = sum / g.length, sd = Math.sqrt(Math.max(0, sq / g.length - mean * mean));
   if (sd < 12 || mean < 25) return { quad: defaultQuad(w, h), ok: false };
-  const t = otsu(g);
+  // «қағаздық»: ашық және түссіз (ағаш үстел, қоңыр/түсті фон қағаздан бөлінеді)
+  const pap = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < pap.length; i++, p += 4) {
+    const mx = Math.max(data[p], data[p + 1], data[p + 2]), mn = Math.min(data[p], data[p + 1], data[p + 2]);
+    pap[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2] - 1.3 * (mx - mn);
+  }
+  const pg = boxBlur(boxBlur(pap, w, h, 2), w, h, 2);
+  const t = otsu(g), tp = otsu(pg.map((v) => Math.max(0, v)));
   const tries = [];
-  for (const bright of [true, false]) {
+  for (const [src, thr, bright] of [[pg, tp, true], [g, t, true], [g, t, false]]) {
     const mask = new Uint8Array(w * h);
-    for (let i = 0; i < mask.length; i++) mask[i] = bright ? g[i] > t : g[i] <= t;
+    for (let i = 0; i < mask.length; i++) mask[i] = bright ? src[i] > thr : src[i] <= thr;
     const comp = largestComponent(mask, w, h);
     if (!comp || comp.count < w * h * 0.12 || comp.count > w * h * 0.985) continue;
     if (comp.touch > (w + h) * 0.5) continue;   // кадрдың шетін көп қамтыса — бұл фон
@@ -149,8 +156,75 @@ export function detectQuad(imageData) {
     tries.push({ quad: orderQuad(best), score: bestA * fill, ok: fill > 0.9 && bestA > w * h * 0.15 });
   }
   tries.sort((a, b) => (b.ok - a.ok) || (b.score - a.score));
-  if (tries.length && tries[0].ok) return { quad: tries[0].quad, ok: true };
+  if (tries.length && tries[0].ok) return { quad: refineQuad(g, w, h, tries[0].quad), ok: true };
   return { quad: defaultQuad(w, h), ok: false };
+}
+
+const sample = (g, w, h, x, y) => {
+  if (x < 0) x = 0; else if (x > w - 1.001) x = w - 1.001;
+  if (y < 0) y = 0; else if (y > h - 1.001) y = h - 1.001;
+  const x0 = x | 0, y0 = y | 0, ax = x - x0, ay = y - y0, i = y0 * w + x0;
+  const t = g[i] + (g[i + 1] - g[i]) * ax, b = g[i + w] + (g[i + w + 1] - g[i + w]) * ax;
+  return t + (b - t) * ay;
+};
+
+/** Нүктелерге түзу сызық (бас компоненттер әдісі). {px, py, dx, dy} */
+function fitLine(pts) {
+  let mx = 0, my = 0;
+  for (const [x, y] of pts) { mx += x; my += y; }
+  mx /= pts.length; my /= pts.length;
+  let sxx = 0, sxy = 0, syy = 0;
+  for (const [x, y] of pts) { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); syy += (y - my) ** 2; }
+  const a = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  return { px: mx, py: my, dx: Math.cos(a), dy: Math.sin(a) };
+}
+const lineDist = (L, [x, y]) => Math.abs((x - L.px) * L.dy - (y - L.py) * L.dx);
+function intersect(A, B) {
+  const den = A.dx * B.dy - A.dy * B.dx;
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((B.px - A.px) * B.dy - (B.py - A.py) * B.dx) / den;
+  return [A.px + A.dx * t, A.py + A.dy * t];
+}
+
+/**
+ * Бұрыштарды нақтылау: әр жақтың бойында жарықтығы ең күрт өзгеретін нүктелерді іздеп,
+ * оларға түзу сызық жүргіземіз; көрші сызықтардың қиылысы — жаңа бұрыш.
+ */
+export function refineQuad(g, w, h, q) {
+  const R = Math.max(3, Math.round(Math.min(w, h) * 0.035));
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4];
+    const L = dist(a, b);
+    if (L < 12) return q;
+    const nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+    const pts = [];
+    for (let k = 1; k < 32; k++) {
+      const t = k / 32;
+      if (t < 0.1 || t > 0.9) continue;
+      const cx = a[0] + (b[0] - a[0]) * t, cy = a[1] + (b[1] - a[1]) * t;
+      let best = 0, bo = null;
+      for (let o = -R; o <= R; o += 0.5) {
+        const x = cx + nx * o, y = cy + ny * o;
+        const d = Math.abs(sample(g, w, h, x + nx, y + ny) - sample(g, w, h, x - nx, y - ny));
+        if (d > best) { best = d; bo = [x, y]; }
+      }
+      if (bo && best > 10) pts.push(bo);
+    }
+    if (pts.length < 8) { lines.push(fitLine([a, b])); continue; }
+    let Lf = fitLine(pts);
+    const ds = pts.map((p) => lineDist(Lf, p)).sort((x, y) => x - y);
+    const lim = Math.max(1, ds[ds.length >> 1] * 2.5);
+    const inl = pts.filter((p) => lineDist(Lf, p) <= lim);
+    if (inl.length >= 6) Lf = fitLine(inl);
+    lines.push(Lf);
+  }
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    const c = intersect(lines[(i + 3) % 4], lines[i]);
+    out.push(c && dist(c, q[i]) <= R * 1.6 && c[0] > -2 && c[1] > -2 && c[0] < w + 2 && c[1] < h + 2 ? c : q[i]);
+  }
+  return out;
 }
 
 // --- перспектива ---
@@ -240,43 +314,221 @@ function percentiles(g, lo, hi) {
 }
 
 /**
- * Сүзгілер: 'original' | 'color' (ашық, анық) | 'gray' | 'bw' (құжат: ақ фон, қара жазу).
+ * Қағаздың жарықтығы (әр нүктеде): блоктағы ең ашық мәндер бойынша — жазу фонды «қарайтпайды».
+ * Нәтиже — толық өлшемдегі Float32Array.
+ */
+function paperLight(g, w, h) {
+  const s = Math.max(4, Math.round(Math.max(w, h) / 160));
+  const sw = Math.ceil(w / s), sh = Math.ceil(h / s);
+  const sm = new Float32Array(sw * sh);
+  const hist = new Uint16Array(64);
+  for (let by = 0; by < sh; by++) for (let bx = 0; bx < sw; bx++) {
+    hist.fill(0);
+    let n = 0;
+    for (let y = by * s; y < Math.min(h, by * s + s); y++) for (let x = bx * s; x < Math.min(w, bx * s + s); x++) { hist[Math.min(63, g[y * w + x] >> 2)]++; n++; }
+    // блоктың 90-перцентилі (жеке жарқыл нүктелерге алданбау үшін)
+    let acc = 0, v = 63;
+    for (let i = 63; i >= 0; i--) { acc += hist[i]; if (acc >= n * 0.1) { v = i; break; } }
+    sm[by * sw + bx] = v * 4 + 2;
+  }
+  // кеңейту (жазу/сурет аралығындағы қағазды алу) және тегістеу
+  const dil = new Float32Array(sw * sh), R = 2;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    let m = 0;
+    for (let yy = Math.max(0, y - R); yy <= Math.min(sh - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(sw - 1, x + R); xx++) if (sm[yy * sw + xx] > m) m = sm[yy * sw + xx];
+    dil[y * sw + x] = m;
+  }
+  const bl = boxBlur(boxBlur(dil, sw, sh, 3), sw, sh, 3);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(sh - 1.001, Math.max(0, (y + 0.5) / s - 0.5)), y0 = fy | 0, ay = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(sw - 1.001, Math.max(0, (x + 0.5) / s - 0.5)), x0 = fx | 0, ax = fx - x0;
+      const i = y0 * sw + x0;
+      const t = bl[i] + (bl[i + 1] - bl[i]) * ax, b = bl[i + sw] + (bl[i + sw + 1] - bl[i + sw]) * ax;
+      out[y * w + x] = t + (b - t) * ay;
+    }
+  }
+  return out;
+}
+
+/** Анықтық (unsharp mask): v + amount·(v − бұлыңғыр v). */
+function sharpen(d, w, h, amount) {
+  const ch = new Float32Array(w * h);
+  for (let c = 0; c < 3; c++) {
+    for (let i = 0, p = c; i < ch.length; i++, p += 4) ch[i] = d[p];
+    const b = boxBlur(ch, w, h, 1);
+    for (let i = 0, p = c; i < ch.length; i++, p += 4) d[p] = Math.max(0, Math.min(255, ch[i] + amount * (ch[i] - b[i])));
+  }
+}
+
+/**
+ * Сүзгілер: 'original' | 'color' (құжат: ақ қағаз, анық жазу, түстері сақталады) | 'gray' | 'bw' (ақ-қара).
  * img — ImageData (орнында өзгертіледі).
  */
 export function applyFilter(img, kind) {
   if (kind === 'original') return img;
   const { data: d, width: w, height: h } = img;
   const g = toGray(d, w, h);
+  const light = paperLight(g, w, h);
+  // жарықты теңестіру: қағаз барлық жерде бірдей ақ болады
+  const gain = new Float32Array(w * h);
+  for (let i = 0; i < gain.length; i++) {
+    const L = light[i];
+    // қағаз емес (үлкен сурет, қараңғы аймақ) жерде күшейтуді шектейміз
+    gain[i] = L > 140 ? Math.min(1.9, 242 / L) : Math.min(1.5, 242 / Math.max(L, 60));
+  }
+  const ng = new Float32Array(w * h);
+  for (let i = 0; i < ng.length; i++) ng[i] = Math.min(255, g[i] * gain[i]);
   if (kind === 'bw') {
     // Брэдли бейімделген шегі: жергілікті орташадан қараңғырақ — қара
-    const r = Math.max(8, Math.round(Math.max(w, h) / 40));
-    const mean = boxBlur(g, w, h, r);
-    for (let i = 0, p = 0; i < g.length; i++, p += 4) {
-      const v = g[i] < mean[i] * 0.86 ? Math.max(0, g[i] * 0.5 - 20) : 255;
+    const r = Math.max(8, Math.round(Math.max(w, h) / 50));
+    const mean = boxBlur(ng, w, h, r);
+    for (let i = 0, p = 0; i < ng.length; i++, p += 4) {
+      const v = ng[i] < mean[i] * 0.88 && ng[i] < 215 ? Math.max(0, ng[i] * 0.45 - 25) : 255;
       d[p] = d[p + 1] = d[p + 2] = v;
     }
     return img;
   }
-  // фонды ағартып, жазуды анықтау: жергілікті фон бойынша бөлу (жарықтың біркелкі еместігін кетіреді)
-  const r = Math.max(8, Math.round(Math.max(w, h) / 30));
-  const bg = boxBlur(boxBlur(g, w, h, r), w, h, r);
-  const [lo, hi] = percentiles(g, 0.01, 0.995);
-  for (let i = 0, p = 0; i < g.length; i++, p += 4) {
-    const k = Math.min(1.6, 235 / Math.max(40, bg[i]));     // фон → ақ
-    if (kind === 'gray') {
-      let v = g[i] * k;
-      v = (v - lo * 0.6) * 255 / (255 - lo * 0.6);
-      d[p] = d[p + 1] = d[p + 2] = Math.max(0, Math.min(255, v));
-    } else {
-      for (let c = 0; c < 3; c++) {
-        let v = d[p + c] * k;
-        v = (v - lo * 0.5) * 255 / (Math.max(hi, 200) - lo * 0.5);
-        d[p + c] = Math.max(0, Math.min(255, v));
-      }
-      // түсті сәл қанықтыру
-      const m = (d[p] + d[p + 1] + d[p + 2]) / 3;
-      for (let c = 0; c < 3; c++) d[p + c] = Math.max(0, Math.min(255, m + (d[p + c] - m) * 1.15));
-    }
+  // қара нүкте: ең қараңғы 0,5% — қара болады
+  const [lo] = percentiles(ng, 0.005, 0.995);
+  const black = Math.min(lo, 110) * 0.85, white = 228;
+  // тон қисығы: қағаз — ақ, жазу — қанық қара (орта реңктер сәл қараяды)
+  const curve = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) {
+    const x = Math.max(0, Math.min(1, (v - black) / (white - black)));
+    curve[v] = Math.round(255 * Math.pow(x, 1.35));
   }
+  for (let i = 0, p = 0; i < ng.length; i++, p += 4) {
+    const k = gain[i];
+    if (kind === 'gray') {
+      d[p] = d[p + 1] = d[p + 2] = curve[Math.min(255, ng[i] | 0)];
+      continue;
+    }
+    const r = Math.min(255, d[p] * k), gg = Math.min(255, d[p + 1] * k), b = Math.min(255, d[p + 2] * k);
+    const y = 0.299 * r + 0.587 * gg + 0.114 * b;
+    const ty = curve[y | 0];
+    const sc = y > 1 ? ty / y : 0;
+    // жарықтықты қисықпен, түсті сәл қанықтырып
+    const m = ty;
+    d[p] = Math.max(0, Math.min(255, m + (r * sc - m) * 1.25));
+    d[p + 1] = Math.max(0, Math.min(255, m + (gg * sc - m) * 1.25));
+    d[p + 2] = Math.max(0, Math.min(255, m + (b * sc - m) * 1.25));
+  }
+  sharpen(d, w, h, 0.6);
   return img;
+}
+
+/**
+ * Жазудың бағыты: мәтін жолдары тік тұрса, бетті 90° немесе 270° бұру керек.
+ * Қайтарады: 0 | 90 | 270 (сағат тілімен бұрылыс) — сенімсіз болса 0.
+ */
+export function detectOrientation(img) {
+  const { data: d, width: W, height: H } = img;
+  const k = Math.min(1, 700 / Math.max(W, H));
+  const w = Math.max(8, Math.round(W * k)), h = Math.max(8, Math.round(H * k));
+  const g = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = (Math.min(H - 1, (y / k) | 0) * W + Math.min(W - 1, (x / k) | 0)) * 4;
+    g[y * w + x] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+  }
+  const mean = boxBlur(g, w, h, Math.max(6, Math.round(Math.max(w, h) / 40)));
+  const ink = new Uint8Array(w * h);
+  for (let i = 0; i < ink.length; i++) ink[i] = g[i] < mean[i] * 0.8 && g[i] < 170 ? 1 : 0;
+  // тек әріп көлеміндегі дақтар қалады (сурет, сызық, жиек алынып тасталады)
+  {
+    const lab = new Int32Array(w * h), st = new Int32Array(w * h), keep = new Uint8Array(w * h);
+    const lim = Math.max(w, h) * 0.035;
+    let id = 0;
+    for (let s0 = 0; s0 < ink.length; s0++) {
+      if (!ink[s0] || lab[s0]) continue;
+      id++;
+      let sp = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, cnt = 0;
+      st[sp++] = s0; lab[s0] = id;
+      const list = [];
+      while (sp) {
+        const p = st[--sp]; list.push(p); cnt++;
+        const x = p % w, y = (p / w) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && ink[p - 1] && !lab[p - 1]) { lab[p - 1] = id; st[sp++] = p - 1; }
+        if (x < w - 1 && ink[p + 1] && !lab[p + 1]) { lab[p + 1] = id; st[sp++] = p + 1; }
+        if (y > 0 && ink[p - w] && !lab[p - w]) { lab[p - w] = id; st[sp++] = p - w; }
+        if (y < h - 1 && ink[p + w] && !lab[p + w]) { lab[p + w] = id; st[sp++] = p + w; }
+      }
+      if (cnt >= 3 && x1 - x0 <= lim && y1 - y0 <= lim) for (const p of list) keep[p] = 1;
+    }
+    ink.set(keep);
+  }
+  // жолдар бағыты: әріптер арасындағы кішкене бос орындарды толтырсақ, мәтін бойымен ұзын жолақтар шығады
+  const runLen = (horiz) => {
+    const n = horiz ? h : w, m = horiz ? w : h, G = gapPx;
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < n; i++) {
+      let start = -1, last = -1;
+      for (let j = 0; j <= m; j++) {
+        const v = j < m && (horiz ? ink[i * w + j] : ink[j * w + i]);
+        if (v) { if (start < 0) start = j; last = j; }
+        else if (start >= 0 && (j - last > G || j === m)) {
+          const L = last - start + 1;
+          if (L >= G) { sum += L; cnt++; }
+          start = -1;
+        }
+      }
+    }
+    return cnt ? sum / cnt : 0;
+  };
+  // әріптің шамамен өлшемі
+  let gapPx = Math.max(3, Math.round(Math.max(w, h) * 0.008));
+  const hz = runLen(true), vt = runLen(false);
+  let total = 0; for (let i = 0; i < ink.length; i++) total += ink[i];
+  if (total < ink.length * 0.004 || !(vt > hz * 1.6)) return 0;
+  // тік жолдар: қай жаққа бұру керек — жолдардың басы (түзу шет) қай жақта
+  // бағандар бойынша жолдарды табамыз, әр жолдың басы мен соңының таралуын салыстырамыз
+  const colInk = new Float32Array(w);
+  for (let x = 0; x < w; x++) { let s = 0; for (let y = 0; y < h; y++) s += ink[y * w + x]; colInk[x] = s; }
+  const thr = Math.max(...colInk) * 0.08;
+  const tops = [], bots = [];
+  for (let x = 0; x < w;) {
+    if (colInk[x] <= thr) { x++; continue; }
+    let x1 = x; while (x1 < w && colInk[x1] > thr) x1++;
+    if (x1 - x >= 2) {
+      let t = -1, b = -1;
+      for (let y = 0; y < h; y++) { let any = 0; for (let xx = x; xx < x1; xx++) any |= ink[y * w + xx]; if (any) { if (t < 0) t = y; b = y; } }
+      if (t >= 0 && b - t > h * 0.08) { tops.push(t); bots.push(b); }
+    }
+    x = x1;
+  }
+  if (tops.length < 3) return 270;
+  // түзу шет — көп жолдың басы бір деңгейде
+  const aligned = (arr) => {
+    const tol = h * 0.012;
+    let best = 0;
+    for (const v of arr) { let c = 0; for (const u of arr) if (Math.abs(u - v) <= tol) c++; if (c > best) best = c; }
+    return best / arr.length;
+  };
+  const aT = aligned(tops), aB = aligned(bots);
+  // жолдардың басы (тураланған шет) жоғарыда → бетті сағат тіліне қарсы бұрамыз (270°); төменде → 90°
+  if (aT > aB + 0.05) return 270;
+  if (aB > aT + 0.05) return 90;
+  return 270;
+}
+
+/** Бұрыштарды үлкенірек кескінде қайта нақтылау (quad — сол кескіннің координатасында). */
+export function refineOn(imageData, quad) {
+  const { data, width: w, height: h } = imageData;
+  const g = boxBlur(toGray(data, w, h), w, h, 1);
+  return refineQuad(g, w, h, quad);
+}
+
+/** Кадрдың анықтығы (Лаплас дисперсиясы): үлкен — анық, кіші — бұлыңғыр. */
+export function sharpness(imageData) {
+  const { data, width: w, height: h } = imageData;
+  const g = toGray(data, w, h);
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
+    const i = y * w + x;
+    const v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+    s += v; s2 += v * v; n++;
+  }
+  return n ? s2 / n - (s / n) ** 2 : 0;
 }
