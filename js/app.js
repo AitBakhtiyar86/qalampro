@@ -867,6 +867,7 @@ async function Editor(scr, docId) {
     <div class="strip"></div>
     <div class="dock">
       <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
+      <button data-t="x:addpdf" class="wide" style="--c:#10B981" title="PDF қосу / біріктіру (соңына)"><i>${icon('merge')}</i><span>PDF қосу</span></button>
       <button data-t="save" class="wide gap" style="--c:#6366F1" title="Сақтау / басып шығару"><i>${icon('save')}</i><span>Сақтау</span></button>
       <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
       <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
@@ -877,7 +878,6 @@ async function Editor(scr, docId) {
       <div class="pgx wide"><b>БЕТТЕР</b>
         <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
         <button data-t="x:num" title="Беттерді нөмірлеу"><em>1·2</em></button>
-        <button data-t="x:addpdf" title="PDF қосу (соңына біріктіру)">${icon('merge')}</button>
         <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
         <button data-t="x:rotate" title="Бетті бұру (90°)">${icon('rotate')}</button>
         <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>

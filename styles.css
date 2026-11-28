@@ -319,3 +319,11 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
   .ed .dock .pgx button svg.i { width: 15px; height: 15px; }
   .ed .dock .pgx em { font-style: normal; font-size: 10px; font-weight: 800; }
 }
+@media (min-width: 760px) {
+  .ed .dock { gap: clamp(1px, .45vh, 6px); padding: clamp(6px, 1.2vh, 18px) 6px; }
+  .ed .dock button { padding: clamp(1px, .3vh, 6px) 2px; }
+  .ed .dock button i { width: clamp(26px, 4.1vh, 44px); height: clamp(26px, 4.1vh, 44px); }
+  .ed .dock .gap { margin-bottom: clamp(3px, 1.1vh, 18px); }
+  .ed .dock .pgx { gap: clamp(3px, .6vh, 8px); padding-top: clamp(3px, .8vh, 12px); grid-template-columns: repeat(2, 28px); }
+  .ed .dock .pgx button { width: 28px; height: 28px; }
+}
