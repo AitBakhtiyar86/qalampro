@@ -571,25 +571,26 @@ const newSession = (docId = null) => ({ pages: [], docId });
 
 /** Редактордың сол жақ панелі (кең экранда — Mac нұсқасындағыдай тік панель). */
 const dockHtml = () => `    <div class="dock">
-      <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
       <button data-t="x:addpdf" class="wide" style="--c:#10B981" title="PDF қосу / біріктіру (соңына)"><i>${icon('merge')}</i><span>PDF қосу</span></button>
-      <button data-t="save" class="wide gap" style="--c:#6366F1" title="Сақтау / басып шығару"><i>${icon('save')}</i><span>Сақтау</span></button>
+      <button data-t="scan" class="wide gap" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
       <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
-      <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
       <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
       <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
+      <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
       <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
-      <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
-      <button data-t="protect" class="wide" style="--c:#475569" title="Құпиясөзбен қорғау"><i>${icon('lock')}</i><span>Қорғау</span></button>
+      <button data-t="sign" style="--c:#8B5CF6" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
+      <button data-t="x:del" class="wide" style="--c:#D946EF" title="Бетті жою"><i>${icon('trash')}</i><span>Бетті жою</span></button>
+      <button data-t="protect" class="wide" style="--c:#0F766E" title="Құпиясөзбен қорғау"><i>${icon('lock')}</i><span>Қорғау</span></button>
       <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
       <div class="pgx wide"><b>БЕТТЕР</b>
         <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
         <button data-t="x:num" title="Беттерді нөмірлеу"><em>1·2</em></button>
-        <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
-        <button data-t="x:rotate" title="Бетті бұру (90°)">${icon('rotate')}</button>
+        <button data-t="x:rotl" title="Бетті солға бұру">${icon('rotate')}</button>
+        <button data-t="x:rotate" title="Бетті оңға бұру">${icon('rotate')}</button>
         <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>
         <button data-t="x:down" title="Бетті артқа жылжыту">${icon('down')}</button>
-        <button data-t="x:del" class="red" title="Бетті жою">${icon('trash')}</button>
+        <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
+        <button data-t="x:undo" title="Болдырмау">${icon('undo')}</button>
       </div>
     </div>`;
 
@@ -1703,12 +1704,20 @@ ${dockHtml()}
       if (t === 'scan') { show((x) => Capture(x, newSession(doc.id))); return; }
       if (t === 'save') { exportDoc(doc.id); return; }
       if (t === 'protect') { await flush(); protectDoc(doc.id); return; }
-      if (t === 'more') await sheet(`${cur + 1}-бет`, moreItems());
+      if (t === 'more') await sheet(`${cur + 1}-бет`, moreItems().filter((m) => !m.hide));
       if (t.startsWith('x:')) moreItems().find((m) => m.key === t.slice(2))?.run();
     };
   });
 
   /** «Тағы» әрекеттері (телефонда — тізім, кең экранда — сол жақ панельдегі батырмалар). */
+  async function rotatePage(deg) {
+    const p = page();
+    if ((p.items.length || p.cuts?.length) && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін, қолдар және жойылған жолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
+    for (let i = hist.length - 1; i >= 0; i--) if (hist[i].id === p.id) hist.splice(i, 1);
+    unBtn.disabled = !hist.length;
+    p.rotation = (p.rotation + deg) % 360; p.items = []; p.cuts = []; await enqueue(() => processPage(p)); await Store.putPage(p); drawPage(); drawStrip();
+  }
+
   function moreItems() {
     const pg0 = page();
     return [
@@ -1729,12 +1738,9 @@ ${dockHtml()}
             drawNum();
             toast(r ? 'Беттер нөмірленді — сақтағанда PDF-ке жазылады' : 'Нөмірлер алынды');
           } },
-          { key: 'rotate', label: 'Бетті бұру (90°)', icon: 'rotate', run: async () => {
-            const p = page();
-            if ((p.items.length || p.cuts?.length) && !(await confirmBox('Бетті бұру керек пе?', 'Бұл беттегі мәтін, қолдар және жойылған жолдар алынып тасталады (бұрылған бетте орындары сәйкес келмейді).', 'Бұру'))) return;
-            for (let i = hist.length - 1; i >= 0; i--) if (hist[i].id === p.id) hist.splice(i, 1);
-            unBtn.disabled = !hist.length;
-            p.rotation = (p.rotation + 90) % 360; p.items = []; p.cuts = []; await enqueue(() => processPage(p)); await Store.putPage(p); drawPage(); drawStrip(); } },
+          { key: 'rotate', label: 'Бетті бұру (90°)', icon: 'rotate', run: () => rotatePage(90) },
+          { key: 'rotl', label: 'Бетті солға бұру', icon: 'rotate', hide: true, run: () => rotatePage(270) },
+          { key: 'undo', label: 'Болдырмау', icon: 'undo', hide: true, run: () => unBtn.click() },
           { key: 'up', label: 'Бетті алға жылжыту', icon: 'up', run: async () => { if (cur > 0) { [pages[cur - 1], pages[cur]] = [pages[cur], pages[cur - 1]]; cur--; await persistOrder(); } } },
           { key: 'down', label: 'Бетті артқа жылжыту', icon: 'down', run: async () => { if (cur < pages.length - 1) { [pages[cur + 1], pages[cur]] = [pages[cur], pages[cur + 1]]; cur++; await persistOrder(); } } },
           { key: 'addscan', label: 'Бет қосу (сканерлеу)', icon: 'camera', run: () => show((x) => Capture(x, newSession(doc.id))) },

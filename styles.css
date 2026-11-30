@@ -389,3 +389,5 @@ iframe.printframe { position: fixed; right: 0; bottom: 0; width: 1px; height: 1p
   .desk .extra { min-height: 0; }
   .desk .bar.mac h1 { color: #374151; }
 }
+.dock [data-t="x:rotl"] svg.i { transform: scaleX(-1); }
+@media (min-width: 760px) { .ed .dock .pgx { grid-template-columns: repeat(2, 28px); } }
