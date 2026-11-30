@@ -57,6 +57,7 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
+ICONS.slides = '<rect x="3" y="6" width="14" height="11" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v9"/>';
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 
 function el(html) {
@@ -461,6 +462,7 @@ ${dockHtml()}
     b.disabled = t.startsWith('x:') && t !== 'x:addpdf';
     b.onclick = () => {
       if (t === 'scan') return act.scan();
+      if (t === 'pres') return show(Slides);
       if (t === 'x:addpdf') return act.merge();
       toast('Алдымен PDF ашыңыз', 1800);
       openToEditor(t);
@@ -572,7 +574,8 @@ const newSession = (docId = null) => ({ pages: [], docId });
 /** Редактордың сол жақ панелі (кең экранда — Mac нұсқасындағыдай тік панель). */
 const dockHtml = () => `    <div class="dock">
       <button data-t="x:addpdf" class="wide" style="--c:#10B981" title="PDF қосу / біріктіру (соңына)"><i>${icon('merge')}</i><span>PDF қосу</span></button>
-      <button data-t="scan" class="wide gap" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
+      <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
+      <button data-t="pres" class="wide gap" style="--c:#F97316" title="Презентация жасау: дайын тақырыптар, мәтін, сурет, фигура; «Сақтау» — PDF немесе PowerPoint"><i>${icon('slides')}</i><span>Презентация</span></button>
       <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
       <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
       <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
@@ -1702,6 +1705,7 @@ ${dockHtml()}
         toast('Қолды керек жерге сүйреп апарыңыз');
       }
       if (t === 'scan') { show((x) => Capture(x, newSession(doc.id))); return; }
+      if (t === 'pres') { await flush(); show(Slides); return; }
       if (t === 'save') { exportDoc(doc.id); return; }
       if (t === 'protect') { await flush(); protectDoc(doc.id); return; }
       if (t === 'more') await sheet(`${cur + 1}-бет`, moreItems().filter((m) => !m.hide));
@@ -2126,16 +2130,23 @@ function downloadFile(file) {
 async function printDoc(docId) {
   const doc = await Store.getDoc(docId);
   if (!doc) return;
+  await printBytes((b) => buildPdf(doc, (i) => b.set(`Басып шығаруға дайындалуда… ${i + 1}/${doc.pages.length}`)));
+}
+
+/** PDF-ті басып шығарады. make — байттарды жасайтын функция (немесе дайын байттар). */
+async function printBytes(make) {
   const touch = matchMedia('(pointer: coarse)').matches;
   const safari = /^((?!chrome|chromium|crios|fxios|android|edg).)*safari/i.test(navigator.userAgent);
   // телефонда және Safari-де PDF жаңа бетте ашылады (терезе дереу ашылмаса, браузер оны бөгейді)
   const w = touch || safari ? window.open('', '_blank') : null;
   w?.document.write('<p style="font:16px sans-serif;padding:24px">PDF дайындалуда…</p>');
-  const b = busy('Басып шығаруға дайындалуда…');
-  let bytes;
-  try { bytes = await buildPdf(doc, (i) => b.set(`Басып шығаруға дайындалуда… ${i + 1}/${doc.pages.length}`)); }
-  catch (e) { b.done(); w?.close(); toast('PDF жасалмады: ' + (e?.message || e), 4000); return; }
-  b.done();
+  let bytes = make;
+  if (typeof make === 'function') {
+    const b = busy('Басып шығаруға дайындалуда…');
+    try { bytes = await make(b); }
+    catch (e) { b.done(); w?.close(); toast('PDF жасалмады: ' + (e?.message || e), 4000); return; }
+    b.done();
+  }
   const u = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   setTimeout(() => URL.revokeObjectURL(u), 600000);
   if (touch || safari) {
@@ -2152,6 +2163,13 @@ async function printDoc(docId) {
   }, 300);
   f.src = u;
   document.body.append(f);
+}
+
+// ---------- презентация ----------
+
+async function Slides(scr) {
+  const m = await import('./slides-ui.js');
+  return m.SlidesScreen(scr, { el, icon, esc, toast, back, busy, sheet, askName, confirmBox, fileReady, printBytes, Store });
 }
 
 // ---------- конвертация ----------
