@@ -17,6 +17,12 @@ export const KINDS = [
   { k: 'txt', title: 'PDF → TXT (мәтін)', badge: 'T', c: '#F5A524', ext: 'txt', fmt: 'Мәтін файлы', verb: 'Мәтін алынуда', mime: 'text/plain;charset=utf-8' },
   { k: 'html', title: 'PDF → HTML', badge: 'H', c: '#E5484D', ext: 'html', fmt: 'Веб-бет', verb: 'HTML-ге айналдырылуда', mime: 'text/html;charset=utf-8' },
   { k: 'xml', title: 'PDF → XML', badge: '</>', c: '#E5484D', ext: 'xml', fmt: 'XML файлы', verb: 'XML-ге айналдырылуда', mime: 'application/xml' },
+  { k: 'word2pdf', title: 'Word → PDF', badge: 'W', c: '#2B6CE4', ext: 'pdf', fmt: 'PDF құжаты', verb: 'Word-тан PDF жасалуда', mime: 'application/pdf', input: 'office',
+    accept: '.docx,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain' },
+  { k: 'excel2pdf', title: 'Excel → PDF', badge: 'X', c: '#1E8E4E', ext: 'pdf', fmt: 'PDF құжаты', verb: 'Excel-ден PDF жасалуда', mime: 'application/pdf', input: 'office',
+    accept: '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' },
+  { k: 'ppt2pdf', title: 'PowerPoint → PDF', badge: 'P', c: '#E2622B', ext: 'pdf', fmt: 'PDF құжаты', verb: 'PowerPoint-тан PDF жасалуда', mime: 'application/pdf', input: 'office',
+    accept: '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation' },
   { k: 'img2pdf', title: 'Сурет → PDF', icon: 'image', c: '#F08A4B', ext: 'pdf', fmt: 'PDF құжаты', verb: 'PDF жасалуда', mime: 'application/pdf', input: 'image' },
 ];
 

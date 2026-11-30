@@ -2073,6 +2073,14 @@ async function convertMenu(docId) {
     const nm = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : defaultName().replace('Скан', 'Суреттер');
     return runConvert(K, nm, () => imagesToPdf(files, nm, (i, n) => K.b?.set(`${K.verb}… ${i + 1}/${n}`)));
   }
+  if (K.input === 'office') {
+    const [f] = await pickFiles(K.accept, false);
+    if (!f) return;
+    return runConvert(K, f.name, async (b) => {
+      const { officeToPdf } = await import('./office.js');
+      return officeToPdf(f, (_, msg) => b.set(`${K.verb}… ${msg}`));
+    });
+  }
   const doc = docId ? await Store.getDoc(docId) : null;
   let src = 'file';
   if (doc) {
