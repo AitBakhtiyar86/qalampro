@@ -4,6 +4,7 @@ import { makePdf, pageSizeFor } from './pdf.js';
 import { Store, uid } from './store.js';
 import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
 import { ocrLine, ocrReady } from './ocr.js';
+import { KINDS, convertPdf, imagesToPdf } from './convert.js';
 import { planCut, planAddRow, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
 
 const MAX_PAGES = 100;
@@ -51,6 +52,8 @@ const ICONS = {
   addrow: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9.5h18M3 15h18"/><path d="M12 10.8v3M10.5 12.3h3"/>',
   mark: '<path d="M9 15l-3 3v3h3l3-3"/><path d="M9 15l7-11 4 3-7 11z"/><path d="M14 21h7"/>',
   cursor: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9v6M20 9v6"/>',
+  convert: '<path d="M4 8h14l-3.5-3.5"/><path d="M20 16H6l3.5 3.5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
 
@@ -73,14 +76,15 @@ function busy(msg) {
   return { set: (m) => { b.querySelector('.m').textContent = m; }, done: () => b.remove() };
 }
 
-/** Төменнен шығатын терезе. items: [{label, icon, red, run}] */
-function sheet(title, items, text) {
+/** Төменнен шығатын терезе. items: [{label, icon, badge: {c, t?, i?}, red, run}]; note — түсті жолақтағы ескерту (мыс. пішімі) */
+function sheet(title, items, text, note) {
   return new Promise((resolve) => {
-    const v = el(`<div class="veil"><div class="sheet">${title ? `<h2>${esc(title)}</h2>` : ''}${text ? `<p>${esc(text)}</p>` : ''}</div></div>`);
+    const v = el(`<div class="veil"><div class="sheet">${title ? `<h2>${esc(title)}</h2>` : ''}${text ? `<p>${esc(text)}</p>` : ''}${note ? `<div class="fmtnote">${note}</div>` : ''}</div></div>`);
     const s = v.firstElementChild;
     const close = (val) => { v.remove(); resolve(val); };
     for (const it of items) {
-      const b = el(`<button class="opt ${it.red ? 'red' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`);
+      const lead = it.badge ? `<i class="bdg" style="--c:${it.badge.c}">${it.badge.t ? esc(it.badge.t) : icon(it.badge.i)}</i>` : it.icon ? icon(it.icon) : '';
+      const b = el(`<button class="opt ${it.red ? 'red' : ''}">${lead}<span>${esc(it.label)}</span></button>`);
       b.onclick = () => { close(it.value ?? it.label); it.run?.(); };
       s.append(b);
     }
@@ -386,10 +390,11 @@ function Home(scr) {
   const s = el(`<div class="screen">
     <div class="bar mac"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>PDF редактор және сканер</small></div></div></div>
     <div class="body">
-      <div class="tools3">
+      <div class="tools3 four">
         <button data-k="open" style="--c:#3B82F6"><i>${icon('file')}</i><span>PDF ашу</span></button>
         <button data-k="scan" style="--c:#0EA5E9"><i>${icon('scan')}</i><span>Сканерлеу</span></button>
         <button data-k="merge" style="--c:#10B981"><i>${icon('merge')}</i><span>Біріктіру</span></button>
+        <button data-k="conv" style="--c:#E5484D"><i>${icon('convert')}</i><span>Конвертация</span></button>
       </div>
       <h3 class="sec">Менің құжаттарым</h3>
     </div>
@@ -405,6 +410,7 @@ function Home(scr) {
     if (ids.length === 1) show((x) => Editor(x, ids[0])); else if (ids.length) refresh();
   };
   s.querySelector('[data-k=merge]').onclick = () => show((x) => MergePick(x));
+  s.querySelector('[data-k=conv]').onclick = () => convertMenu(null);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
   if (!standalone && ios) body.append(el(`<div class="hint">📲 <span>Бағдарлама ретінде орнату: Safari-де «Бөлісу» → «Басты экранға қосу» (На экран «Домой»).</span></div>`));
@@ -862,7 +868,12 @@ async function Editor(scr, docId) {
   const signCache = new Map();
 
   const s = el(`<div class="screen ed">
-    <div class="bar mac"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><img class="lg" src="icons/logo-64.png" alt=""><b class="qp">Qalam<span>PRO</span></b><h1 class="nm"></h1><span class="pg"></span><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button><button class="tb sv" aria-label="Сақтау">${icon('save')}</button></div>
+    <div class="bar mac"><button class="ib bk" aria-label="Артқа">${icon('left')}</button><img class="lg" src="icons/logo-64.png" alt=""><b class="qp">Qalam<span>PRO</span></b><div class="quick">
+        <button data-q="open" class="qo" style="--c:#3B82F6" title="Ашу — басқа PDF">${icon('folder')}</button>
+        <button data-q="save" style="--c:#6366F1" title="Сақтау / жіберу">${icon('save')}</button>
+        <button data-q="print" class="qo" style="--c:#10B981" title="Басып шығару">${icon('print')}</button>
+        <button data-q="conv" style="--c:#E5484D" title="Конвертация (Word, Excel, PowerPoint, сурет…)">${icon('convert')}</button>
+      </div><h1 class="nm"></h1><span class="pg"></span><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button></div>
     <div class="stage"></div>
     <div class="extra"></div>
     <div class="strip"></div>
@@ -894,7 +905,21 @@ async function Editor(scr, docId) {
   nm.textContent = doc.name;
   nm.onclick = async () => { const n = await askName('Құжаттың аты', doc.name); if (n) { doc.name = n; nm.textContent = n; await Store.putDoc(doc); } };
   s.querySelector('.bk').onclick = () => back();
-  s.querySelector('.sv').onclick = () => { deselect(); exportDoc(doc.id); };
+  const quick = {
+    save: () => exportDoc(doc.id),
+    print: () => printDoc(doc.id),
+    conv: () => convertMenu(doc.id),
+    open: async () => {
+      const files = await pickPdfFiles(true);
+      if (!files.length) return;
+      const ids = await openPdfFiles(files);
+      if (ids.length) show((x) => Editor(x, ids[0]));
+      if (ids.length > 1) toast(`Қалғаны «Менің құжаттарым» тізімінде (${ids.length} құжат ашылды)`, 3500);
+    },
+  };
+  // өзгерістер сақталып үлгерсін (беттер 0,4 с кейін жазылады)
+  const flush = async () => { deselect(); clearTimeout(saveTimer); if (page()) await Store.putPage(page()); };
+  for (const b of s.querySelectorAll('[data-q]')) b.onclick = async () => { await flush(); quick[b.dataset.q](); };
 
   let pageEl = null, pageUrl = null, saveTimer = 0;
   let zoom = 1, pinching = false;   // бетті үлкейту
@@ -1953,7 +1978,126 @@ async function exportDoc(docId) {
     if (!w) toast('Басып шығару үшін «Телефонға сақтау / жіберу» → «Напечатать» таңдаңыз', 4000);
     setTimeout(() => URL.revokeObjectURL(u), 300000);
   } });
-  await sheet('PDF дайын', items, `«${file.name}» — ${doc.pages.length} бет, ${mb} МБ. iPhone-да «Сохранить в Файлы», Android-та «Файлдар» немесе керек бағдарламаны таңдаңыз. Басып шығару: ашылған PDF-те «Бөлісу» → «Напечатать».`);
+  await sheet('PDF дайын', items, `«${file.name}» — ${doc.pages.length} бет, ${mb} МБ. iPhone-да «Сохранить в Файлы», Android-та «Файлдар» немесе керек бағдарламаны таңдаңыз. Басып шығару: ашылған PDF-те «Бөлісу» → «Напечатать».`,
+    fmtNote('PDF құжаты', 'pdf'));
+}
+
+/** «… болып сақталады» деген түсті жолақ (сақтау терезесінде). */
+const fmtNote = (fmt, ext) => `<b>.${esc(ext)}</b><span>${esc(fmt)} (.${esc(ext)}) болып сақталады</span>`;
+
+/** Файлды «Жүктеулерге» сақтау. */
+function downloadFile(file) {
+  const u = URL.createObjectURL(file);
+  const a = el(`<a href="${u}" download="${esc(file.name)}"></a>`);
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+
+// ---------- басып шығару ----------
+
+async function printDoc(docId) {
+  const doc = await Store.getDoc(docId);
+  if (!doc) return;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const safari = /^((?!chrome|chromium|crios|fxios|android|edg).)*safari/i.test(navigator.userAgent);
+  // телефонда және Safari-де PDF жаңа бетте ашылады (терезе дереу ашылмаса, браузер оны бөгейді)
+  const w = touch || safari ? window.open('', '_blank') : null;
+  w?.document.write('<p style="font:16px sans-serif;padding:24px">PDF дайындалуда…</p>');
+  const b = busy('Басып шығаруға дайындалуда…');
+  let bytes;
+  try { bytes = await buildPdf(doc, (i) => b.set(`Басып шығаруға дайындалуда… ${i + 1}/${doc.pages.length}`)); }
+  catch (e) { b.done(); w?.close(); toast('PDF жасалмады: ' + (e?.message || e), 4000); return; }
+  b.done();
+  const u = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  setTimeout(() => URL.revokeObjectURL(u), 600000);
+  if (touch || safari) {
+    if (w) { w.location.href = u; return; }
+    toast('Басып шығару үшін «Сақтау» → «Басып шығару» таңдаңыз', 4000);
+    return;
+  }
+  // компьютерде: жасырын терезеде ашып, бірден басып шығару терезесін шақырамыз
+  document.querySelectorAll('iframe.printframe').forEach((f) => f.remove());
+  const f = el('<iframe class="printframe" title="print"></iframe>');
+  f.onload = () => setTimeout(() => {
+    try { f.contentWindow.focus(); f.contentWindow.print(); }
+    catch { window.open(u, '_blank'); }
+  }, 300);
+  f.src = u;
+  document.body.append(f);
+}
+
+// ---------- конвертация ----------
+
+/** Конвертация мәзірі. docId — ашық құжат (болмаса — файл таңдалады). */
+async function convertMenu(docId) {
+  const kind = await sheet('Конвертация', KINDS.map((K) => ({
+    label: K.title, value: K.k, badge: { c: K.c, t: K.badge, i: K.icon },
+  })), 'Не істейміз? Ашық құжатты немесе құрылғыдағы басқа файлды айналдыруға болады.');
+  if (!kind) return;
+  const K = KINDS.find((x) => x.k === kind);
+  let name, getBytes;
+  if (K.input === 'image') {
+    const files = await pickFiles('image/*', true);
+    if (!files.length) return;
+    const nm = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : defaultName().replace('Скан', 'Суреттер');
+    return runConvert(K, nm, () => imagesToPdf(files, nm, (i, n) => K.b?.set(`${K.verb}… ${i + 1}/${n}`)));
+  }
+  const doc = docId ? await Store.getDoc(docId) : null;
+  let src = 'file';
+  if (doc) {
+    src = await sheet(K.title, [
+      { label: `Ашық құжат: ${doc.name}`, icon: 'file', value: 'doc' },
+      { label: 'Басқа файл таңдау…', icon: 'folder', value: 'file' },
+    ], 'Қай файлды айналдырамыз?');
+    if (!src) return;
+  }
+  if (src === 'doc') {
+    name = doc.name;
+    getBytes = (b) => buildPdf(doc, (i) => b.set(`PDF дайындалуда… ${i + 1}/${doc.pages.length}`));
+  } else {
+    const [f] = await pickPdfFiles(false);
+    if (!f) return;
+    name = baseName(f.name);
+    getBytes = async () => new Uint8Array(await f.arrayBuffer());
+  }
+  return runConvert(K, name, async (b) => {
+    const bytes = await getBytes(b);
+    b.set(`${K.verb}…`);
+    return convertPdf(K.k, bytes, name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'құжат', (i, n) => b.set(`${K.verb}… ${i + 1}/${n}`));
+  });
+}
+
+function pickFiles(accept, multiple) {
+  return new Promise((resolve) => {
+    const inp = el(`<input type="file" accept="${accept}" ${multiple ? 'multiple' : ''} hidden>`);
+    document.body.append(inp);
+    inp.onchange = () => { const f = [...inp.files]; inp.remove(); resolve(f); };
+    inp.click();
+  });
+}
+
+async function runConvert(K, name, work) {
+  const b = busy(`${K.verb}…`);
+  K.b = b;
+  let res;
+  try { res = await work(b); }
+  catch (e) { b.done(); toast('Айналдырылмады: ' + (e?.message || e), 4500); return; }
+  finally { K.b = null; }
+  b.done();
+  const file = new File([res.blob], res.filename, { type: res.blob.type || K.mime });
+  const ext = res.filename.split('.').pop();
+  const fmt = ext === 'zip' ? `${K.fmt}тер, zip бумасы` : K.fmt;
+  const kb = file.size / 1024;
+  const size = kb > 1024 ? (kb / 1024).toFixed(1) + ' МБ' : Math.max(1, Math.round(kb)) + ' КБ';
+  const canShare = navigator.canShare?.({ files: [file] });
+  const items = [];
+  if (K.ext === 'pdf') items.push({ label: 'QalamPRO-да ашу', icon: 'edit', run: async () => {
+    const ids = await openPdfFiles([file]);
+    if (ids.length) show((x) => Editor(x, ids[0]));
+  } });
+  if (canShare) items.push({ label: 'Құрылғыға сақтау / жіберу', icon: 'share', run: () => navigator.share({ files: [file], title: res.filename }).catch(() => {}) });
+  items.push({ label: canShare ? 'Жүктеулерге сақтау' : 'Сақтау (Жүктеулер)', icon: 'save', run: () => downloadFile(file) });
+  await sheet('Дайын', items, `«${file.name}» — ${size}.`, fmtNote(fmt, ext));
 }
 
 // ---------- біріктіру ----------

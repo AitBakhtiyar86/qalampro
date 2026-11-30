@@ -16,6 +16,18 @@ export function pdflib() {
   return pdflibP;
 }
 
+/** pdf.js кітапханасының өзі (конвертация үшін). */
+export const pdfjsLib = pdfjs;
+
+/** Байттардан PDF ашады (кэшсіз — конвертация үшін). */
+export async function openBytes(bytes) {
+  const lib = await pdfjs();
+  return lib.getDocument({
+    data: bytes.slice(), cMapUrl: base + 'pdfjs/cmaps/', cMapPacked: true,
+    standardFontDataUrl: base + 'pdfjs/standard_fonts/', isEvalSupported: false,
+  }).promise;
+}
+
 const open = new Map();   // файл id → pdf.js құжаты
 
 /** PDF-ті ашады. bytes — Uint8Array (көшірмесі беріледі, өйткені pdf.js оны worker-ге береді). */

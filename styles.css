@@ -329,3 +329,28 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
   .ed .dock .pgx { gap: clamp(3px, .6vh, 8px); padding-top: clamp(3px, .8vh, 12px); grid-template-columns: repeat(2, 28px); }
   .ed .dock .pgx button { width: 28px; height: 28px; }
 }
+
+/* жоғарғы жолақтағы түсті шағын батырмалар (Ашу / Сақтау / Басып шығару / Конвертация) */
+.bar .quick { display: flex; gap: 6px; flex: none; }
+.bar .quick button { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 72%, #fff), color-mix(in srgb, var(--c) 92%, #000));
+  border: .8px solid rgba(255,255,255,.4); box-shadow: 0 1px 3px rgba(0,0,0,.22); }
+.bar .quick button svg.i { width: 17px; height: 17px; }
+.bar .quick button:hover { filter: brightness(1.08); }
+.bar .quick button:active { transform: scale(.94); }
+@media (max-width: 420px) { .bar .quick .qo { display: none; } .bar .quick { gap: 5px; } }
+
+/* конвертация мәзіріндегі түсті белгілер */
+.sheet .opt .bdg { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; font-style: normal;
+  font-weight: 800; font-size: 14px; letter-spacing: -.3px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 72%, #fff), color-mix(in srgb, var(--c) 92%, #000)); }
+.sheet .opt .bdg svg.i { width: 18px; height: 18px; }
+.sheet .opt { padding: 10px 12px; }
+
+/* «… болып сақталады» жолағы */
+.fmtnote { display: flex; align-items: center; gap: 10px; margin: 0 4px 12px; padding: 10px 12px; border-radius: 12px; background: #EEF2FF; color: #3730A3; font-size: 14.5px; font-weight: 600; }
+.fmtnote b { flex: none; padding: 3px 8px; border-radius: 7px; background: #6366F1; color: #fff; font-size: 13px; }
+
+.tools3.four { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 520px) { .tools3.four { grid-template-columns: repeat(2, 1fr); } }
+iframe.printframe { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
