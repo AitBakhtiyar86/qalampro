@@ -461,3 +461,16 @@ iframe.printframe { position: fixed; right: 0; bottom: 0; width: 1px; height: 1p
   .sl .foot { display: none; }
 }
 @media (max-width: 420px) { .sl .bar .tb.re, .sl .bar .pg { display: none; } }
+
+/* сол жақ панель ноутбук экранына толық сыйсын (белгілер сәл кішірек) */
+@media (min-width: 760px) {
+  .ed .dock { gap: clamp(1px, .35vh, 5px); padding: clamp(5px, 1vh, 14px) 5px; }
+  .ed .dock button { padding: clamp(1px, .25vh, 4px) 2px; gap: 1px; font-size: clamp(8.5px, 1.15vh, 10px); }
+  .ed .dock button i { width: clamp(22px, 3.9vh, 38px); height: clamp(22px, 3.9vh, 38px); border-radius: clamp(6px, .9vh, 10px); }
+  .ed .dock button i svg.i { width: clamp(13px, 2vh, 20px); height: clamp(13px, 2vh, 20px); }
+  .ed .dock .gap { margin-bottom: clamp(2px, .8vh, 12px); }
+  .ed .dock .pgx { gap: clamp(2px, .45vh, 6px); padding-top: clamp(2px, .6vh, 10px); grid-template-columns: repeat(2, clamp(22px, 3.2vh, 28px)); }
+  .ed .dock .pgx button { width: clamp(22px, 3.2vh, 28px); height: clamp(22px, 3.2vh, 28px); }
+  .ed .dock .pgx button svg.i { width: 13px; height: 13px; }
+  .ed .dock .pgx b { font-size: 8.5px; }
+}

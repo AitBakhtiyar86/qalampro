@@ -459,13 +459,14 @@ ${dockHtml()}
   s.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => act[b.dataset.q](); });
   s.querySelectorAll('.dock button').forEach((b) => {
     const t = b.dataset.t;
-    b.disabled = t.startsWith('x:') && t !== 'x:addpdf';
+    // беттер бөлігі (күн, нөмір, бұру…) — PDF ашылған соң ғана; үлкен батырмалар әрдайым белсенді
+    b.disabled = !!b.closest('.pgx');
     b.onclick = () => {
       if (t === 'scan') return act.scan();
       if (t === 'pres') return show(Slides);
       if (t === 'x:addpdf') return act.merge();
       toast('Алдымен PDF ашыңыз', 1800);
-      openToEditor(t);
+      openToEditor(t === 'x:del' ? null : t);
     };
   });
   // файлдарды терезеге сүйреп әкелу
