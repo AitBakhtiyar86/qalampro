@@ -366,3 +366,26 @@ iframe.printframe { position: fixed; right: 0; bottom: 0; width: 1px; height: 1p
 .sheet.protect .ublk[hidden] { display: none; }
 .sheet.protect .err { margin: 4px 4px 12px; padding: 9px 12px; border-radius: 10px; background: #FEE2E2; color: #B91C1C; font-weight: 600; font-size: 14px; }
 .sheet.protect .err[hidden] { display: none; }
+
+/* кең экран: төменгі жолақ және бос бастапқы бет (Mac нұсқасындағыдай) */
+.foot { display: none; }
+@media (min-width: 760px) {
+  .screen.ed { grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "bar bar bar" "dock strip extra" "dock strip stage" "dock strip foot"; }
+  .ed .foot { display: block; grid-area: foot; padding: 8px 18px; font-size: 13px; color: #374151; background: #fff; border-top: 1px solid var(--line); }
+  .desk .stage { align-items: center; justify-content: center; overflow-y: auto; }
+  .desk .stage.drop { outline: 3px dashed #6366F1; outline-offset: -12px; background: #EEF0FF; }
+  .deskmsg { width: min(640px, 100%); margin: auto; text-align: center; color: #4B5563; }
+  .deskmsg > p { font-size: 17px; line-height: 1.6; margin: 0 0 22px; }
+  .deskbtn { display: flex; gap: 12px; justify-content: center; margin-bottom: 34px; }
+  .deskbtn button { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 12px; font-weight: 700; background: #fff; color: #312E81; box-shadow: 0 0 0 1px #DDD6FE; }
+  .deskbtn button.pri { background: linear-gradient(135deg, #6366F1, #3B82F6); color: #fff; box-shadow: none; }
+  .deskbtn button:hover { filter: brightness(1.05); }
+  .deskbtn svg.i { width: 18px; height: 18px; }
+  .recent { text-align: left; }
+  .recent .doc { cursor: pointer; }
+  .recent .doc:hover { box-shadow: 0 0 0 2px #C7D2FE; }
+  .desk .strip .th span { left: 0; right: 0; bottom: 0; padding: 2px 4px; font-size: 10px; text-align: center; background: rgba(255,255,255,.88); border-radius: 0 0 4px 4px; white-space: nowrap; overflow: hidden; }
+  .desk .extra { min-height: 0; }
+  .desk .bar.mac h1 { color: #374151; }
+}

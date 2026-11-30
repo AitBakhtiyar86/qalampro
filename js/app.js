@@ -412,8 +412,94 @@ async function clonePages(docId, toDocId) {
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
 
+/** Кең экран (ноутбук, компьютер): басты бет Mac нұсқасындағыдай редактор түрінде ашылады. */
+const wide = matchMedia('(min-width: 760px)');
+wide.addEventListener('change', () => {
+  const top = stack[stack.length - 1];
+  if (top?.render === Home) { top.leave?.(); app.replaceChildren(); Home(top); }
+});
+
+/** PDF ашып, редакторға өтеді (tool — ашылған соң қосылатын құрал). */
+async function openToEditor(tool) {
+  const files = await pickPdfFiles(true);
+  if (!files.length) return;
+  const ids = await openPdfFiles(files);
+  if (!ids.length) return;
+  show((x) => { x.tool = tool; return Editor(x, ids[0]); });
+  if (ids.length > 1) toast(`Қалғаны «Соңғы құжаттар» тізімінде (${ids.length} құжат ашылды)`, 3500);
+}
+
+function Desk(scr) {
+  const s = el(`<div class="screen ed desk home">
+    <div class="bar mac"><img class="lg" src="icons/logo-64.png" alt=""><b class="qp">Qalam<span>PRO</span></b><div class="quick">
+        <button data-q="open" style="--c:#3B82F6" title="PDF ашу">${icon('folder')}</button>
+        <button data-q="scan" style="--c:#0EA5E9" title="Сканерлеу">${icon('scan')}</button>
+        <button data-q="merge" style="--c:#10B981" title="Біріктіру">${icon('merge')}</button>
+        <button data-q="conv" style="--c:#E5484D" title="Конвертация (Word, Excel, PowerPoint, сурет…)">${icon('convert')}</button>
+      </div><h1 class="nm">Құжат ашылмаған</h1><span class="pg"></span><button class="tb un" aria-label="Болдырмау" disabled>${icon('undo')}</button></div>
+    <div class="stage"><div class="deskmsg">
+      <p>PDF ашыңыз немесе біріктіру үшін бірнеше PDF қосыңыз.<br>Файлдарды осы терезеге сүйреп әкелуге де болады.</p>
+      <div class="deskbtn"><button data-q="open" class="pri">${icon('folder')}<span>PDF ашу</span></button><button data-q="conv">${icon('convert')}<span>Word, Excel… → PDF</span></button></div>
+      <div class="recent"></div>
+    </div></div>
+    <div class="extra"></div>
+    <div class="strip"></div>
+${dockHtml()}
+    <div class="foot">Файлдар компьютерден ешқайда жіберілмейді.</div>
+  </div>`);
+  app.append(s);
+  const refresh = () => { app.replaceChildren(); Desk(scr); };
+  const act = {
+    open: () => openToEditor(null),
+    scan: () => show((x) => Capture(x, newSession())),
+    merge: () => show((x) => MergePick(x)),
+    conv: () => convertMenu(null),
+  };
+  s.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => act[b.dataset.q](); });
+  s.querySelectorAll('.dock button').forEach((b) => {
+    const t = b.dataset.t;
+    b.disabled = t.startsWith('x:') && t !== 'x:addpdf';
+    b.onclick = () => {
+      if (t === 'scan') return act.scan();
+      if (t === 'x:addpdf') return act.merge();
+      toast('Алдымен PDF ашыңыз', 1800);
+      openToEditor(t);
+    };
+  });
+  // файлдарды терезеге сүйреп әкелу
+  const stage = s.querySelector('.stage');
+  stage.ondragover = (e) => { e.preventDefault(); stage.classList.add('drop'); };
+  stage.ondragleave = () => stage.classList.remove('drop');
+  stage.ondrop = async (e) => {
+    e.preventDefault(); stage.classList.remove('drop');
+    const files = [...e.dataTransfer.files].filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    if (!files.length) { toast('Тек PDF файлдарын сүйреп әкеліңіз'); return; }
+    const ids = await openPdfFiles(files);
+    if (ids.length) show((x) => Editor(x, ids[0]));
+  };
+  // соңғы құжаттар: ортада тізім, сол жақ бағанда кішкентай суреттер
+  const recent = s.querySelector('.recent'), strip = s.querySelector('.strip');
+  Store.listDocs().then((docs) => {
+    if (!docs.length) return;
+    recent.append(el('<h3 class="sec">Соңғы құжаттар</h3>'));
+    for (const d of docs) {
+      const c = el(`<div class="doc">${d.thumb ? `<img src="${d.thumb}" alt="">` : '<div class="ph"></div>'}
+        <div class="meta"><b>${esc(d.name)}</b><span>${d.pages.length} бет · ${fmtDate(d.updated)}</span></div>
+        <button class="more" aria-label="Әрекеттер">${icon('more')}</button></div>`);
+      c.onclick = () => show((x) => Editor(x, d.id));
+      c.querySelector('.more').onclick = (e) => { e.stopPropagation(); docMenu(d, refresh); };
+      recent.append(c);
+      const t = el(`<button class="th" title="${esc(d.name)}" ${d.thumb ? `style="background-image:url(${d.thumb})"` : ''}><span></span></button>`);
+      t.querySelector('span').textContent = d.name.length > 14 ? d.name.slice(0, 13) + '…' : d.name;
+      t.onclick = () => show((x) => Editor(x, d.id));
+      strip.append(t);
+    }
+  });
+}
+
 function Home(scr) {
-  const s = el(`<div class="screen">
+  if (wide.matches) return Desk(scr);
+  const s = el(`<div class="screen home">
     <div class="bar mac"><div class="brand"><img src="icons/logo-64.png" alt=""><div><b>Qalam<span>PRO</span></b><small>PDF редактор және сканер</small></div></div></div>
     <div class="body">
       <div class="tools3 four">
@@ -482,6 +568,30 @@ async function docMenu(d, refresh) {
 // ---------- түсіру ----------
 
 const newSession = (docId = null) => ({ pages: [], docId });
+
+/** Редактордың сол жақ панелі (кең экранда — Mac нұсқасындағыдай тік панель). */
+const dockHtml = () => `    <div class="dock">
+      <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
+      <button data-t="x:addpdf" class="wide" style="--c:#10B981" title="PDF қосу / біріктіру (соңына)"><i>${icon('merge')}</i><span>PDF қосу</span></button>
+      <button data-t="save" class="wide gap" style="--c:#6366F1" title="Сақтау / басып шығару"><i>${icon('save')}</i><span>Сақтау</span></button>
+      <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
+      <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
+      <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
+      <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
+      <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
+      <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
+      <button data-t="protect" class="wide" style="--c:#475569" title="Құпиясөзбен қорғау"><i>${icon('lock')}</i><span>Қорғау</span></button>
+      <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
+      <div class="pgx wide"><b>БЕТТЕР</b>
+        <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
+        <button data-t="x:num" title="Беттерді нөмірлеу"><em>1·2</em></button>
+        <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
+        <button data-t="x:rotate" title="Бетті бұру (90°)">${icon('rotate')}</button>
+        <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>
+        <button data-t="x:down" title="Бетті артқа жылжыту">${icon('down')}</button>
+        <button data-t="x:del" class="red" title="Бетті жою">${icon('trash')}</button>
+      </div>
+    </div>`;
 
 function Capture(scr, session) {
   const live = window.isSecureContext && navigator.mediaDevices?.getUserMedia;
@@ -905,28 +1015,8 @@ async function Editor(scr, docId) {
     <div class="stage"></div>
     <div class="extra"></div>
     <div class="strip"></div>
-    <div class="dock">
-      <button data-t="scan" class="wide" style="--c:#0EA5E9" title="Сканер — камерамен бет қосу"><i>${icon('scan')}</i><span>Сканер</span></button>
-      <button data-t="x:addpdf" class="wide" style="--c:#10B981" title="PDF қосу / біріктіру (соңына)"><i>${icon('merge')}</i><span>PDF қосу</span></button>
-      <button data-t="save" class="wide gap" style="--c:#6366F1" title="Сақтау / басып шығару"><i>${icon('save')}</i><span>Сақтау</span></button>
-      <button data-t="edit" style="--c:#06B6D4" title="Мәтінді түзету"><i>${icon('cursor')}</i><span>Түзету</span></button>
-      <button data-t="text" style="--c:#F8616A" title="Мәтін қосу"><i>${icon('text')}</i><span>Мәтін</span></button>
-      <button data-t="cut" style="--c:#14B8A6" title="Жолды жою"><i>${icon('cut')}</i><span>Жолды жою</span></button>
-      <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
-      <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
-      <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
-      <button data-t="protect" class="wide" style="--c:#475569" title="Құпиясөзбен қорғау"><i>${icon('lock')}</i><span>Қорғау</span></button>
-      <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
-      <div class="pgx wide"><b>БЕТТЕР</b>
-        <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
-        <button data-t="x:num" title="Беттерді нөмірлеу"><em>1·2</em></button>
-        <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
-        <button data-t="x:rotate" title="Бетті бұру (90°)">${icon('rotate')}</button>
-        <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>
-        <button data-t="x:down" title="Бетті артқа жылжыту">${icon('down')}</button>
-        <button data-t="x:del" class="red" title="Бетті жою">${icon('trash')}</button>
-      </div>
-    </div>
+${dockHtml()}
+    <div class="foot">Файлдар компьютерден ешқайда жіберілмейді.</div>
   </div>`);
   app.append(s);
   const stage = s.querySelector('.stage'), strip = s.querySelector('.strip'), extra = s.querySelector('.extra');
@@ -1684,6 +1774,7 @@ async function Editor(scr, docId) {
 
   await drawPage();
   drawStrip();
+  if (scr.tool) { const t = scr.tool; scr.tool = null; s.querySelector(`.dock [data-t="${t}"]`)?.click(); }
   scr.leave = () => {
     deselect();
     clearTimeout(saveTimer);
@@ -2269,7 +2360,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && location.hostname 
   let swReloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadSw || swReloaded) return;
-    if (document.querySelector('.tools3')) { swReloaded = true; location.reload(); }
+    if (document.querySelector('.home')) { swReloaded = true; location.reload(); }
     else toast('QalamPRO жаңарды — жаңа нұсқа үшін бетті жаңартыңыз (F5)', 5000);
   });
 }
