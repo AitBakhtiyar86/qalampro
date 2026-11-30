@@ -5,6 +5,7 @@ import { Store, uid } from './store.js';
 import { loadPdf, pagesInfo, renderPdfPage, displayToPdf, pdflib, pageText } from './pdfdoc.js';
 import { ocrLine, ocrReady } from './ocr.js';
 import { KINDS, convertPdf, imagesToPdf } from './convert.js';
+import { protectPdf, unprotectPdf } from './protect.js';
 import { planCut, planAddRow, applyCutsCanvas, mapThroughCut, analyzeText, textRunAt, textLinesIn, inkRunAt } from './edit.js';
 
 const MAX_PAGES = 100;
@@ -53,6 +54,7 @@ const ICONS = {
   mark: '<path d="M9 15l-3 3v3h3l3-3"/><path d="M9 15l7-11 4 3-7 11z"/><path d="M14 21h7"/>',
   cursor: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9v6M20 9v6"/>',
   convert: '<path d="M4 8h14l-3.5-3.5"/><path d="M20 16H6l3.5 3.5"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 const icon = (n) => `<svg class="i" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
@@ -165,6 +167,22 @@ function askName(title, value, okLabel = 'Сақтау') {
     inp.onkeydown = (e) => { if (e.key === 'Enter') done(inp.value.trim() || value); };
     document.body.append(v);
     setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  });
+}
+
+/** Құпиясөз сұрау (жүктелу терезесінің үстінен шығады). Бас тартса — null. */
+function askPassword(title, text, okLabel = 'Ашу') {
+  return new Promise((resolve) => {
+    const v = el(`<div class="veil center top"><div class="sheet"><h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
+      <input type="password" class="pw" autocomplete="off" enterkeyhint="done">
+      <div class="row2"><button class="no">Болдырмау</button><button class="ok">${esc(okLabel)}</button></div></div></div>`);
+    const inp = v.querySelector('input');
+    const done = (val) => { v.remove(); resolve(val); };
+    v.querySelector('.no').onclick = () => done(null);
+    v.querySelector('.ok').onclick = () => done(inp.value);
+    inp.onkeydown = (e) => { if (e.key === 'Enter') done(inp.value); };
+    document.body.append(v);
+    setTimeout(() => inp.focus(), 50);
   });
 }
 
@@ -332,7 +350,15 @@ function pickPdfFiles(multiple = true) {
 /** PDF файлды сақтап, оның беттерін (бет жазбалары) қайтарады. */
 async function importPdf(file, docId) {
   const id = uid();
-  await Store.putFile({ id, name: file.name, blob: file, created: Date.now() });
+  // құпиясөзбен қорғалған PDF: құпиясөзді сұрап, қорғаусыз көшірмесін сақтаймыз (өзгертуге болуы үшін)
+  const raw = new Uint8Array(await file.arrayBuffer());
+  const ask = (kind) => askPassword(kind === 'open' ? 'Құпиясөз керек' : 'Иесінің құпиясөзі керек',
+    kind === 'open' ? `«${file.name}» құпиясөзбен қорғалған. Ашу үшін құпиясөзді енгізіңіз.`
+      : `«${file.name}» қорғалған: өзгертуге тыйым салынған. Өзгерту үшін иесінің құпиясөзін енгізіңіз.`);
+  ask.wrong = () => toast('Құпиясөз қате', 2500);
+  const plain = await unprotectPdf(raw, ask);
+  const blob = plain === raw ? file : new Blob([plain], { type: 'application/pdf' });
+  await Store.putFile({ id, name: file.name, blob, created: Date.now() });
   let pdf;
   try { pdf = await openPdf(id); }
   catch (e) {
@@ -439,6 +465,8 @@ async function docMenu(d, refresh) {
   await sheet(d.name, [
     { label: 'Ашу және өзгерту', icon: 'edit', run: () => show((x) => Editor(x, d.id)) },
     { label: 'PDF етіп сақтау / жіберу / басып шығару', icon: 'save', run: () => exportDoc(d.id) },
+    { label: 'Құпиясөзбен қорғау', icon: 'lock', run: () => protectDoc(d.id) },
+    { label: 'Конвертация (Word, Excel…)', icon: 'convert', run: () => convertMenu(d.id) },
     { label: 'Атын өзгерту', icon: 'text', run: async () => {
       const n = await askName('Құжаттың аты', d.name);
       if (n) { const doc = await Store.getDoc(d.id); doc.name = n; await Store.putDoc(doc); refresh(); }
@@ -887,6 +915,7 @@ async function Editor(scr, docId) {
       <button data-t="addrow" style="--c:#22C55E" title="Кестеге жол қосу"><i>${icon('addrow')}</i><span>Жол қосу</span></button>
       <button data-t="mark" style="--c:#F59E0B" title="Белгілеу"><i>${icon('mark')}</i><span>Белгілеу</span></button>
       <button data-t="sign" style="--c:#D946EF" title="Қол қою"><i>${icon('sign')}</i><span>Қол қою</span></button>
+      <button data-t="protect" class="wide" style="--c:#475569" title="Құпиясөзбен қорғау"><i>${icon('lock')}</i><span>Қорғау</span></button>
       <button data-t="more" class="narrow" style="--c:#3B82F6" title="Тағы: бұру, жылжыту, бет қосу, жою"><i>${icon('more')}</i><span>Тағы</span></button>
       <div class="pgx wide"><b>БЕТТЕР</b>
         <button data-t="x:date" title="Күнді қою">${icon('calendar')}</button>
@@ -1583,6 +1612,7 @@ async function Editor(scr, docId) {
       }
       if (t === 'scan') { show((x) => Capture(x, newSession(doc.id))); return; }
       if (t === 'save') { exportDoc(doc.id); return; }
+      if (t === 'protect') { await flush(); protectDoc(doc.id); return; }
       if (t === 'more') await sheet(`${cur + 1}-бет`, moreItems());
       if (t.startsWith('x:')) moreItems().find((m) => m.key === t.slice(2))?.run();
     };
@@ -1593,6 +1623,7 @@ async function Editor(scr, docId) {
     const pg0 = page();
     return [
           { key: 'date', label: 'Күнді қою', icon: 'calendar', run: () => setMode('date') },
+          { key: 'protect', label: 'Құпиясөзбен қорғау', icon: 'lock', run: async () => { await flush(); protectDoc(doc.id); } },
           ...(pg0.kind === 'pdf' ? [] : [{ key: 'crop', label: 'Жиектерін түзету / сүзгі', icon: 'crop', run: () => {
             const p = page(), q0 = JSON.stringify(p.quad), r0 = p.rotation;
             show((x) => Adjust(x, p, async () => {
@@ -2086,18 +2117,85 @@ async function runConvert(K, name, work) {
   b.done();
   const file = new File([res.blob], res.filename, { type: res.blob.type || K.mime });
   const ext = res.filename.split('.').pop();
-  const fmt = ext === 'zip' ? `${K.fmt}тер, zip бумасы` : K.fmt;
+  await fileReady(file, ext === 'zip' ? `${K.fmt}тер, zip бумасы` : K.fmt, ext, K.ext === 'pdf');
+}
+
+/** Дайын файл: сақтау / жіберу (және PDF болса — QalamPRO-да ашу). */
+async function fileReady(file, fmt, ext, openable, extra = '') {
   const kb = file.size / 1024;
   const size = kb > 1024 ? (kb / 1024).toFixed(1) + ' МБ' : Math.max(1, Math.round(kb)) + ' КБ';
   const canShare = navigator.canShare?.({ files: [file] });
   const items = [];
-  if (K.ext === 'pdf') items.push({ label: 'QalamPRO-да ашу', icon: 'edit', run: async () => {
+  if (openable) items.push({ label: 'QalamPRO-да ашу', icon: 'edit', run: async () => {
     const ids = await openPdfFiles([file]);
     if (ids.length) show((x) => Editor(x, ids[0]));
   } });
-  if (canShare) items.push({ label: 'Құрылғыға сақтау / жіберу', icon: 'share', run: () => navigator.share({ files: [file], title: res.filename }).catch(() => {}) });
+  if (canShare) items.push({ label: 'Құрылғыға сақтау / жіберу', icon: 'share', run: () => navigator.share({ files: [file], title: file.name }).catch(() => {}) });
   items.push({ label: canShare ? 'Жүктеулерге сақтау' : 'Сақтау (Жүктеулер)', icon: 'save', run: () => downloadFile(file) });
-  await sheet('Дайын', items, `«${file.name}» — ${size}.`, fmtNote(fmt, ext));
+  await sheet('Дайын', items, `«${file.name}» — ${size}.${extra}`, fmtNote(fmt, ext));
+}
+
+// ---------- қорғау ----------
+
+/** Қорғау параметрлері терезесі. Қайтарады: {owner, user, print, copy} немесе null. */
+function protectDialog(name) {
+  return new Promise((resolve) => {
+    const v = el(`<div class="veil center"><div class="sheet protect">
+      <h2>Құжатты қорғау</h2>
+      <p>«${esc(name)}» құпиясөзбен қорғалған PDF болып сақталады (AES-256). Түпнұсқасы өзгермейді.</p>
+      <label class="fl">Иесінің құпиясөзі <small>(өзгертуге рұқсат, кемінде 4 таңба)</small></label>
+      <input type="password" class="o1" autocomplete="new-password" placeholder="Құпиясөз">
+      <input type="password" class="o2" autocomplete="new-password" placeholder="Құпиясөзді қайталаңыз">
+      <label class="ck"><input type="checkbox" class="cu"> Ашу үшін де құпиясөз сұралсын</label>
+      <div class="ublk" hidden>
+        <input type="password" class="u1" autocomplete="new-password" placeholder="Ашу құпиясөзі">
+        <input type="password" class="u2" autocomplete="new-password" placeholder="Ашу құпиясөзін қайталаңыз">
+      </div>
+      <label class="ck"><input type="checkbox" class="cp" checked> Басып шығаруға рұқсат</label>
+      <label class="ck"><input type="checkbox" class="cc"> Мәтінді көшіруге рұқсат</label>
+      <div class="err" hidden></div>
+      <div class="row2"><button class="no">Болдырмау</button><button class="ok">Қорғау және сақтау</button></div>
+    </div></div>`);
+    const q = (c) => v.querySelector(c);
+    const err = (m) => { const e = q('.err'); e.textContent = m; e.hidden = false; };
+    q('.cu').onchange = () => { q('.ublk').hidden = !q('.cu').checked; };
+    q('.no').onclick = () => { v.remove(); resolve(null); };
+    q('.ok').onclick = () => {
+      const o = q('.o1').value, u = q('.u1').value;
+      if (o.length < 4) return err('Иесінің құпиясөзі кемінде 4 таңба болсын');
+      if (o !== q('.o2').value) return err('Иесінің құпиясөздері сәйкес емес');
+      if (q('.cu').checked) {
+        if (u.length < 4) return err('Ашу құпиясөзі кемінде 4 таңба болсын');
+        if (u !== q('.u2').value) return err('Ашу құпиясөздері сәйкес емес');
+        if (u === o) return err('Ашу құпиясөзі иесінің құпиясөзінен өзгеше болсын');
+      }
+      v.remove();
+      resolve({ owner: o, user: q('.cu').checked ? u : '', print: q('.cp').checked, copy: q('.cc').checked });
+    };
+    document.body.append(v);
+    setTimeout(() => q('.o1').focus(), 50);
+  });
+}
+
+async function protectDoc(docId) {
+  const doc = await Store.getDoc(docId);
+  if (!doc) return;
+  const opts = await protectDialog(doc.name);
+  if (!opts) return;
+  const b = busy('PDF дайындалуда…');
+  let bytes;
+  try {
+    const plain = await buildPdf(doc, (i) => b.set(`PDF дайындалуда… ${i + 1}/${doc.pages.length}`));
+    b.set('Қорғалуда (шифрлау)…');
+    bytes = await protectPdf(plain, opts);
+  } catch (e) { b.done(); toast('Қорғалмады: ' + (e?.message || e), 4500); return; }
+  b.done();
+  const name = (doc.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'құжат') + '-қорғалған.pdf';
+  const file = new File([bytes], name, { type: 'application/pdf' });
+  const rules = [opts.user ? 'ашу үшін құпиясөз сұрайды' : 'құпиясөзсіз ашылады',
+    opts.print ? 'басып шығаруға болады' : 'басып шығаруға болмайды', opts.copy ? 'мәтінді көшіруге болады' : 'мәтінді көшіруге болмайды',
+    'өзгерту — тек иесінің құпиясөзімен'].join(', ');
+  await fileReady(file, 'Қорғалған PDF құжаты', 'pdf', false, ` Қорғалды: ${rules}. Құпиясөзді ұмытпаңыз — оны қалпына келтіру мүмкін емес.`);
 }
 
 // ---------- біріктіру ----------

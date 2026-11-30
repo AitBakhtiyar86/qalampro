@@ -354,3 +354,15 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .tools3.four { grid-template-columns: repeat(4, 1fr); }
 @media (max-width: 520px) { .tools3.four { grid-template-columns: repeat(2, 1fr); } }
 iframe.printframe { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+
+/* құпиясөз терезелері */
+.veil.top { z-index: 95; }
+.sheet input[type=password] { width: 100%; padding: 13px 14px; border-radius: 12px; border: 2px solid var(--line); font-size: 17px; margin-bottom: 10px; -webkit-user-select: text; user-select: text; }
+.sheet input[type=password]:focus { outline: none; border-color: var(--cyan); }
+.sheet.protect .fl { display: block; font-weight: 700; font-size: 14.5px; margin: 4px 4px 8px; }
+.sheet.protect .fl small { font-weight: 500; color: var(--muted); }
+.sheet.protect .ck { display: flex; align-items: center; gap: 10px; margin: 6px 4px 10px; font-size: 15px; }
+.sheet.protect .ck input { width: 20px; height: 20px; accent-color: #6366F1; }
+.sheet.protect .ublk[hidden] { display: none; }
+.sheet.protect .err { margin: 4px 4px 12px; padding: 9px 12px; border-radius: 10px; background: #FEE2E2; color: #B91C1C; font-weight: 600; font-size: 14px; }
+.sheet.protect .err[hidden] { display: none; }

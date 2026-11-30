@@ -1,6 +1,6 @@
 // Интернетсіз жұмыс істеу үшін бағдарламаның файлдарын сақтап қояды.
-const CACHE = 'qalampro-v20';
-const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/scan.js', 'js/pdf.js', 'js/store.js', 'js/pdfdoc.js', 'js/edit.js', 'js/ocr.js', 'js/convert.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdf-lib/pdf-lib.esm.min.js',
+const CACHE = 'qalampro-v21';
+const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/scan.js', 'js/pdf.js', 'js/store.js', 'js/pdfdoc.js', 'js/edit.js', 'js/ocr.js', 'js/convert.js', 'js/protect.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdf-lib/pdf-lib.esm.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png', 'icons/logo-64.png'];
 
 self.addEventListener('install', (e) => {
