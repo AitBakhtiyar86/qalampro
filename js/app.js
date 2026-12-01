@@ -1100,9 +1100,22 @@ ${dockHtml()}
 
   // ---- беттің суреті (пиксельдер) және мәтіні — түзету, жою, белгілеу үшін ----
   let rast = null, textCache = null;
+  /** Беттің суреті (Blob) оқылмай қалса: базадан жаңасын аламыз, болмаса бетті қайта өңдейміз. */
+  async function refreshProc(p) {
+    const st = await Store.getPage(p.id).catch(() => null);
+    if (st?.proc && st.procKey === p.procKey) {
+      try { await st.proc.slice(0, 16).arrayBuffer(); p.proc = st.proc; return; } catch {}
+    }
+    if (st?.raw) p.raw = st.raw;
+    if (st?.src) p.src = st.src;
+    p.proc = null;
+    await enqueue(() => processPage(p));
+    await Store.putPage(p);
+  }
   async function raster(p) {
     if (rast?.key === p.id + p.procKey) return rast.img;
-    const bmp = await bitmap(p.proc);
+    let bmp;
+    try { bmp = await bitmap(p.proc); } catch { await refreshProc(p); bmp = await bitmap(p.proc); }
     const c = canvas(bmp.width, bmp.height);
     const g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(bmp, 0, 0);
@@ -1446,7 +1459,17 @@ ${dockHtml()}
     if (pageUrl) URL.revokeObjectURL(pageUrl);
     pageUrl = URL.createObjectURL(p.proc);
     pageEl = el(`<div class="page"><img alt=""></div>`);
-    pageEl.firstChild.src = pageUrl;
+    const pimg = pageEl.firstChild;
+    // iPhone Safari: базада қайта сақталған беттің ескі Blob-ы оқылмай қалуы мүмкін — жаңасын аламыз
+    pimg.onerror = async () => {
+      pimg.onerror = null;
+      try { await refreshProc(p); } catch { return; }
+      if (pageEl?.firstChild !== pimg) return;
+      if (pageUrl) URL.revokeObjectURL(pageUrl);
+      pageUrl = URL.createObjectURL(p.proc);
+      pimg.src = pageUrl;
+    };
+    pimg.src = pageUrl;
     stage.append(pageEl);
     const fit = () => {
       const r = stage.getBoundingClientRect();
