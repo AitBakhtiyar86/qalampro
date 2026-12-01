@@ -196,6 +196,8 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .selbox.cut { border-color: #EF4444; background: rgba(239,68,68,.15); }
 .selbox.cut.snap { border-style: solid; background: rgba(239,68,68,.3); transition: all .15s; }
 .selbox.addrow { border-color: #22C55E; background: rgba(34,197,94,.15); }
+.selbox.copy { border-color: #3B82F6; background: rgba(59,130,246,.12); }
+.it.sign.clip.sel { box-shadow: 0 0 0 1.5px #3B82F6; }
 .selbox.addrow.snap { border-style: solid; background: rgba(34,197,94,.3); transition: all .15s; }
 .cov { position: absolute; pointer-events: none; }
 .it.mark { --mc: #FDE047; }

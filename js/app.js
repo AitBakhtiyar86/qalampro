@@ -15,7 +15,10 @@ const TEXT_COLORS = ['#111827', '#1D4ED8', '#C81E1E'];
 const MARK_COLORS = ['#FDE047', '#86EFAC', '#F9A8D4', '#7DD3FC'];
 const MARK_STYLES = [['hl', 'Бояу'], ['ul', 'Асты'], ['st', 'Сызу']];
 const markPref = { color: MARK_COLORS[0], style: 'hl' };
-const DRAW_MODES = ['cut', 'addrow', 'mark'], TAP_MODES = ['text', 'date', 'edit'];
+const DRAW_MODES = ['cut', 'addrow', 'mark', 'copy'], TAP_MODES = ['text', 'date', 'edit'];
+// мәтіннің ақ фоны: жол биіктігінің (1,25em) ішінде әріп денесі тұратын бөлігі
+const BG_TOP = 0.06, BG_BOT = 1.19;
+let textBgPref = false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // құжаттардағы қалыпты қаріп — Arial (Windows, Mac, Android-та бірдей көрінуі үшін бірінші тұр)
 const FONT = 'Arial, "Liberation Sans", Helvetica, "Helvetica Neue", Roboto, sans-serif';
@@ -34,6 +37,7 @@ const ICONS = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   crop: '<path d="M6 2v16h16"/><path d="M2 6h16v16"/>',
   up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  copyarea: '<rect x="3" y="3" width="11" height="11" rx="1.5" stroke-dasharray="3 2"/><rect x="10" y="10" width="11" height="11" rx="1.5"/>',
   down: '<path d="M12 5v14M5 12l7 7 7-7"/>',
   left: '<path d="M15 5l-7 7 7 7"/>',
   text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
@@ -593,6 +597,7 @@ const dockHtml = () => `    <div class="dock">
         <button data-t="x:rotate" title="Бетті оңға бұру">${icon('rotate')}</button>
         <button data-t="x:up" title="Бетті алға жылжыту">${icon('up')}</button>
         <button data-t="x:down" title="Бетті артқа жылжыту">${icon('down')}</button>
+        <button data-t="x:copyarea" title="Аймақты көшіру: керек жерді (мысалы, санды) қоршап, көшірмесін фонымен бірге басқа жерге апару">${icon('copyarea')}</button>
         <button data-t="x:crop" title="Жиектерін түзету / сүзгі (скан бет)">${icon('crop')}</button>
         <button data-t="x:undo" title="Болдырмау">${icon('undo')}</button>
       </div>
@@ -1060,6 +1065,23 @@ ${dockHtml()}
     if (hist.length > 80) hist.shift();
     unBtn.disabled = false;
   };
+  // таңдалған элементті ↑ ↓ ← → пернелерімен дәл жылжыту (0,5 pt; ⇧ — 3 pt)
+  let nudgeAt = 0;
+  const onKey = (e) => {
+    if (!selected || selected.node.classList.contains('editing') || !s.isConnected) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d || e.target.closest?.('input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')) return;
+    e.preventDefault();
+    const [pw, ph] = ptSize(page());
+    const step = e.shiftKey ? 3 : 0.5;
+    if (Date.now() - nudgeAt > 1200) checkpoint();
+    nudgeAt = Date.now();
+    const it = selected.item;
+    it.x += d[0] * step / pw; it.y += d[1] * step / ph;
+    applyItem(selected.node, it);
+    saveSoon();
+  };
+  addEventListener('keydown', onKey);
   unBtn.onclick = async () => {
     if (selected) deselect();
     const h = hist.pop();
@@ -1176,6 +1198,7 @@ ${dockHtml()}
     cut: 'Жойылатын жолдарды саусақпен қоршаңыз — астындағысы жоғары көтеріледі',
     addrow: 'Кестенің бір жолын саусақпен қоршаңыз — астына дәл сондай бос жол қосылады',
     mark: 'Белгілейтін мәтінді саусақпен қоршаңыз',
+    copy: 'Көшіретін жерді (мысалы, санды) саусақпен қоршаңыз — көшірмесі пайда болады, оны керек жерге сүйреп апарыңыз',
   };
   function drawExtra() {
     extra.replaceChildren();
@@ -1203,7 +1226,10 @@ ${dockHtml()}
       const fam = el(`<button class="s" style="font-family:${it.font === 'serif' ? FONT : SERIF}">${it.font === 'serif' ? 'Aa' : 'Аа'}</button>`);
       fam.title = 'Қаріп: Times / қарапайым';
       fam.onclick = () => { checkpoint(); it.font = it.font === 'serif' ? 'sans' : 'serif'; applyItem(selected.node, it); saveSoon(); drawExtra(); };
-      bar.append(bold, fam, minus, plus);
+      const bgB = el(`<button class="s ${it.bg ? 'on' : ''}">Ақ фон</button>`);
+      bgB.title = 'Астына ақ фон — астындағы ескі жазу көрінбейді';
+      bgB.onclick = () => { checkpoint(); it.bg = it.bg ? undefined : '#ffffff'; textBgPref = !!it.bg; applyItem(selected.node, it); saveSoon(); drawExtra(); };
+      bar.append(bold, fam, minus, plus, bgB);
     } else if (it.type === 'mark') {
       bar.append(...markBar(it, () => { applyItem(selected.node, it); saveSoon(); drawExtra(); }).childNodes);
     } else {
@@ -1264,6 +1290,8 @@ ${dockHtml()}
       node.style.fontFamily = fontOf(it);
       node.style.color = it.color;
       node.style.fontWeight = it.bold ? '700' : '400';
+      // ақ фон: әр жолдың әріп биіктігіне ғана (көрші жолдарды жаппасын) — сақтағанда да дәл осылай салынады
+      node.style.background = it.bg ? `repeating-linear-gradient(transparent 0 ${BG_TOP}em, ${it.bg} ${BG_TOP}em ${BG_BOT}em, transparent ${BG_BOT}em 1.25em)` : '';
     } else {
       node.style.width = it.w * W + 'px';
     }
@@ -1367,6 +1395,9 @@ ${dockHtml()}
       }
     } else if (it.type === 'mark') {
       node = el(`<div class="it mark ${it.style}"></div>`);
+    } else if (it.type === 'clip') {
+      node = el('<div class="it sign clip"><img alt=""></div>');
+      node.firstChild.src = it.src;
     } else {
       node = el('<div class="it sign"><img alt=""></div>');
       node.firstChild.src = await signUrl(it.sign);
@@ -1455,7 +1486,7 @@ ${dockHtml()}
       const it = {
         type: 'text', text: mode === 'date' ? new Date().toLocaleDateString('kk-KZ', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '',
         x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height - size * r.width * 0.62 / r.height,
-        size, color: TEXT_COLORS[0], bold: false,
+        size, color: TEXT_COLORS[0], bold: false, ...(textBgPref ? { bg: '#ffffff' } : {}),
       };
       const wasDate = mode === 'date';
       p.items.push(it);
@@ -1526,16 +1557,38 @@ ${dockHtml()}
       const rect = { x0: Math.min(sx, ex) / r.width, y0: Math.min(sy, ey) / r.height, x1: Math.max(sx, ex) / r.width, y1: Math.max(sy, ey) / r.height };
       if ((rect.x1 - rect.x0) * r.width < 10 || (rect.y1 - rect.y0) * r.height < 4) {
         box.remove();
-        toast(mode === 'cut' ? 'Жойылатын жолдарды саусақпен сүйреп қоршаңыз' : mode === 'addrow' ? 'Кестенің жолын саусақпен сүйреп қоршаңыз' : 'Мәтінді саусақпен сүйреп қоршаңыз');
+        toast(mode === 'cut' ? 'Жойылатын жолдарды саусақпен сүйреп қоршаңыз' : mode === 'copy' ? 'Көшіретін жерді саусақпен сүйреп қоршаңыз' : mode === 'addrow' ? 'Кестенің жолын саусақпен сүйреп қоршаңыз' : 'Мәтінді саусақпен сүйреп қоршаңыз');
         return;
       }
-      try { if (mode === 'cut') await doCut(rect, box); else if (mode === 'addrow') await doAddRow(rect, box); else await doMark(rect, box); }
+      try { if (mode === 'cut') await doCut(rect, box); else if (mode === 'addrow') await doAddRow(rect, box); else if (mode === 'copy') await doCopy(rect, box); else await doMark(rect, box); }
       catch (err) { box.remove(); toast('Болмады: ' + (err?.message || err), 3500); }
     };
   }
 
   // элементтің «тірек» нүктесі — жол жойылғанда бірге жылжиды
   const anchor = (it) => it.type === 'mark' ? [it.x + it.w / 2, it.y + it.h / 2] : [it.x + 0.005, it.y + 0.005];
+
+  /** Аймақты көшіру: беттің сол бөлігінің суреті (фонымен бірге) жылжитын элемент болады. */
+  async function doCopy(rect, box) {
+    const p = page();
+    const img = await raster(p);
+    const W = img.width, H = img.height;
+    const x0 = Math.round(rect.x0 * W), y0 = Math.round(rect.y0 * H);
+    const w = Math.max(1, Math.round((rect.x1 - rect.x0) * W)), h = Math.max(1, Math.round((rect.y1 - rect.y0) * H));
+    const c = canvas(w, h);
+    c.getContext('2d').putImageData(img, -x0, -y0, x0, y0, w, h);
+    box.remove();
+    checkpoint();
+    const rh = h / H;
+    // көшірме бастапқының сәл астында пайда болады — сосын керек жерге сүйреледі
+    const it = { type: 'clip', src: c.toDataURL('image/png'), x: rect.x0 + 0.01, y: Math.min(0.97 - rh, rect.y1 + rh * 0.4), w: w / W };
+    p.items.push(it);
+    const node = await addNode(it);
+    setMode(null);
+    select(it, node);
+    saveSoon();
+    toast('Көшірмені керек жерге сүйреп апарыңыз; дәл келтіру — ↑ ↓ ← →');
+  }
 
   async function doCut(rect, box) {
     const p = page();
@@ -1727,6 +1780,7 @@ ${dockHtml()}
     const pg0 = page();
     return [
           { key: 'date', label: 'Күнді қою', icon: 'calendar', run: () => setMode('date') },
+          { key: 'copyarea', label: 'Аймақты көшіру', icon: 'copyarea', run: () => setMode('copy') },
           { key: 'protect', label: 'Құпиясөзбен қорғау', icon: 'lock', run: async () => { await flush(); protectDoc(doc.id); } },
           ...(pg0.kind === 'pdf' ? [] : [{ key: 'crop', label: 'Жиектерін түзету / сүзгі', icon: 'crop', run: () => {
             const p = page(), q0 = JSON.stringify(p.quad), r0 = p.rotation;
@@ -1791,6 +1845,7 @@ ${dockHtml()}
     clearTimeout(saveTimer);
     if (page()) Store.putPage(page());
     removeEventListener('resize', scr.onresize);
+    removeEventListener('keydown', onKey);
     if (pageUrl) URL.revokeObjectURL(pageUrl);
   };
 }
@@ -1908,9 +1963,19 @@ async function renderFinal(p, signs) {
       const m = g.measureText('Ҷg');
       const asc = m.fontBoundingBoxAscent ?? fs * 0.8, desc = m.fontBoundingBoxDescent ?? fs * 0.2;
       const lh = fs * 1.25;
+      if (it.bg) {
+        g.fillStyle = it.bg;
+        it.text.split('\n').forEach((line, i) => g.fillRect(it.x * W, it.y * H + i * lh + BG_TOP * fs, g.measureText(line).width, (BG_BOT - BG_TOP) * fs));
+        g.fillStyle = it.color;
+      }
       it.text.split('\n').forEach((line, i) => {
         g.fillText(line, it.x * W, it.y * H + i * lh + (lh - asc - desc) / 2 + asc);
       });
+    } else if (it.type === 'clip') {
+      const sb = await bitmap(await (await fetch(it.src)).blob());
+      const w = it.w * W, h = w * sb.height / sb.width;
+      g.drawImage(sb, it.x * W, it.y * H, w, h);
+      sb.close?.();
     } else {
       const sg = signs.find((x) => x.id === it.sign);
       if (!sg) continue;
@@ -1944,7 +2009,9 @@ async function textPng(it, dispW, k = 4) {
   const h = Math.max(1, Math.ceil(lh * lines.length));
   const c = canvas(w, h);
   const g = c.getContext('2d');
-  g.font = c0.font; g.fillStyle = it.color; g.textBaseline = 'alphabetic';
+  g.font = c0.font; g.textBaseline = 'alphabetic';
+  if (it.bg) { g.fillStyle = it.bg; lines.forEach((line, i) => g.fillRect(0, i * lh + BG_TOP * fs, g.measureText(line).width, (BG_BOT - BG_TOP) * fs)); }
+  g.fillStyle = it.color;
   lines.forEach((line, i) => g.fillText(line, 0, i * lh + (lh - asc - desc) / 2 + asc));
   return { png: new Uint8Array(await (await toBlob(c, 1, 'image/png')).arrayBuffer()), w: w / k, h: h / k };
 }
@@ -2066,6 +2133,9 @@ async function buildPdf(doc, progress) {
         if (!it.text.trim()) continue;
         const t = await textPng(it, dW);
         img = await out.embedPng(t.png); iw = t.w; ih = t.h;
+      } else if (it.type === 'clip') {
+        img = await out.embedPng(new Uint8Array(await (await fetch(it.src)).arrayBuffer()));
+        iw = it.w * dW; ih = iw * img.height / img.width;
       } else {
         const sg = signs.find((x) => x.id === it.sign);
         if (!sg) continue;
